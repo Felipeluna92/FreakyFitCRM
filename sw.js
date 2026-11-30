@@ -13,8 +13,8 @@ self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(VERSION)
       .then(cache => cache.addAll(SHELL.map(url => new Request(url, { cache: 'reload' })))
-        /* Sem o supabase-js o app não abre offline: faz parte da instalação. */
-        .then(() => cache.add(new Request(SUPABASE_JS, { mode: 'cors' }))))
+        /* Melhor esforço: se o CDN falhar agora, o fetch guarda a biblioteca no primeiro uso. */
+        .then(() => cache.add(new Request(SUPABASE_JS, { mode: 'cors' })).catch(() => {})))
       .then(() => self.skipWaiting())
   );
 });
@@ -38,7 +38,10 @@ async function fontResponse(url) {
 
 async function supabaseLib(req) {
   const hit = await caches.match(SUPABASE_JS, { cacheName: VERSION });
-  return hit || fetch(req);
+  if (hit) return hit;
+  const res = await fetch(SUPABASE_JS, { mode: 'cors' });
+  if (res.ok) await (await caches.open(VERSION)).put(SUPABASE_JS, res.clone());
+  return res;
 }
 
 self.addEventListener('fetch', event => {

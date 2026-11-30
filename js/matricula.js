@@ -7,35 +7,48 @@
   let fila = Promise.resolve();
   let ultima = 0;
 
-  /* Busca tudo antes de gravar: se a rede cair no meio, o cache local fica como estava. */
-  async function buscar() {
-    let u = null;
-    try { u = await FF.Cloud.session(); } catch (_) { /* sem sessão legível */ }
-    if (!u) return;
-    const S = FF.S;
+  /* Cada metade busca antes de gravar e falha sozinha: matrícula+fichas e histórico são independentes.
+     Devolve true se gravou. O usuário pode ter saído enquanto a rede respondia: não grava dados de outra conta. */
+  async function mesmoUsuario(u) {
+    const agora = await FF.Cloud.session().catch(() => null);
+    return !!agora && agora.userId === u.userId;
+  }
+  async function buscarMatricula(u) {
     try {
       const matricula = await FF.Cloud.minhaMatricula();
       const fichas = matricula && matricula.ativa ? await FF.Cloud.minhasFichas() : null;
+      if (!await mesmoUsuario(u)) return false;
+      FF.S.d.matricula = matricula || null;
+      if (fichas) FF.S.d.routines = FF.Sync.fichasParaRotinas(fichas);
+      FF.S.save();
+      return true;
+    } catch (_) { return false; }
+  }
+  async function buscarHistorico(u) {
+    try {
       const remotos = await FF.Cloud.meusTreinos();
-      /* O usuário pode ter saído enquanto a rede respondia: não grava dados de outra conta. */
-      const agora = await FF.Cloud.session().catch(() => null);
-      if (!agora || agora.userId !== u.userId) return;
-      const d = S.d;
-      d.matricula = matricula || null;
-      if (fichas) d.routines = FF.Sync.fichasParaRotinas(fichas);
+      if (!await mesmoUsuario(u)) return false;
+      const d = FF.S.d;
       d.sessions = FF.Sync.mesclarTreinos(d.sessions, remotos);
       d.enviados = d.enviados || [];
       const ja = new Set(d.enviados);
       remotos.forEach(s => { if (!ja.has(s.id)) { ja.add(s.id); d.enviados.push(s.id); } });
-      S.save();
-      FF.refresh && FF.refresh();
-    } catch (_) { /* sem rede ou recusado: mantém o cache */ }
+      FF.S.save();
+      return true;
+    } catch (_) { return false; }
+  }
+  async function buscar() {
+    let u = null;
+    try { u = await FF.Cloud.session(); } catch (_) { /* sem sessão legível */ }
+    if (!u) return;
+    const [a, b] = await Promise.all([buscarMatricula(u), buscarHistorico(u)]);
+    if (a && b) ultima = Date.now(); // só um refresh completo adia o próximo
+    if (a || b) FF.refresh && FF.refresh();
   }
 
   FF.Matricula = {
     /* Nunca lança. Chamadas em sequência são enfileiradas, para que uma depois do convite veja o convite. */
     atualizar() {
-      ultima = Date.now();
       fila = fila.then(buscar, buscar);
       return fila;
     },

@@ -70,7 +70,7 @@
           <h2 class="hero-title">${heroName}</h2>
           ${next ? `<p class="muted">${esc(next.focus)}</p>
           <div class="hero-meta"><span>${I('dumbbell')}${U.plural(next.items.length, 'exercício', 'exercícios')}</span><span>${I('list')}${U.plural(next.items.reduce((t, i) => t + i.sets, 0), 'série', 'séries')}</span><span>${I('clock')}cerca de ${U.duration(estimate * 60000)}</span></div>
-          <div class="row wrap">${startBtn(next.id)}<a class="btn btn-lg btn-ghost" href="#/treinar">Ver fichas</a></div>`
+          <div class="row wrap">${startBtn(next.id)}<a class="btn btn-lg btn-ghost" href="#/treinar">Ver fichas</a></div>${FF.Matricula.podeTreinar() || S.d.active ? '' : '<p class="muted" style="margin-top:12px">Você não está matriculado em nenhuma academia. <a href="#/treinar">Tenho um convite</a></p>'}`
           : FF.Matricula.podeTreinar()
             ? `<p class="muted" style="margin:10px 0 18px">Sua ficha está sendo preparada. Enquanto isso, faça um treino livre.</p><button class="btn btn-primary btn-lg" data-act="s-start">${I('bolt')} Treino livre</button>`
             : `<p class="muted" style="margin:10px 0 18px">Você não está matriculado em nenhuma academia.</p><button class="btn btn-primary btn-lg" data-act="mat-convite">Tenho um convite</button>`}

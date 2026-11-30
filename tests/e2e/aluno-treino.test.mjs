@@ -134,3 +134,50 @@ test('sem rede ao abrir: mantém matrícula e fichas do cache e não lança erro
     assert.deepEqual(erros, []);
   } finally { await context.close(); }
 });
+
+test('treino local não enviado sobrevive ao atualizar e continua pendente até o envio', async () => {
+  const d = 86400000, t = Date.now() - 3 * d;
+  const estado = base({ offline: true, treinos: [{ id: 'r1', alunoId: A, academiaId: ACADEMIA, matriculaId: 'm1', sessao: treino('r1', t) }] });
+  const arm = local({ sessions: [treino('loc', t + d)], enviados: [] });
+  const { page, context, fake } = await h.abrir({ estado, armazenamento: { 'freakyfit.v1': arm }, url: '/#/treinar' });
+  try {
+    await page.getByText('Sua ficha está sendo preparada').or(page.getByText('Você não está matriculado')).first().waitFor();
+    await fake.ajustar({ offline: false });
+    // atualizar sem enviar: usa só a mescla
+    await page.evaluate(() => window.FF.Matricula.atualizar());
+    const r = await page.evaluate(() => ({ ids: window.FF.S.d.sessions.map(s => s.id), env: window.FF.S.d.enviados, pend: window.FF.Sync.pendentes(window.FF.S.d.sessions, window.FF.S.d.enviados, window.FF.S.d.recusados).map(s => s.id) }));
+    assert.ok(r.ids.includes('loc') && r.ids.includes('r1'));
+    assert.ok(r.env.includes('r1'));
+    assert.ok(r.pend.includes('loc'), 'ainda pendente antes do envio');
+    await page.evaluate(() => window.FF.Sync.enviar());
+    await page.waitForFunction(() => window.FF.S.d.enviados.includes('loc'));
+    assert.equal((await fake.estado()).treinos.some(x => x.id === 'loc'), true);
+  } finally { await context.close(); }
+});
+
+test('matrícula que desativa com treino em andamento: retomar e concluir continua funcionando', async () => {
+  const arm = local({ matricula: { id: 'm1', academiaId: ACADEMIA, academiaNome: 'Força Total', ativa: true }, routines: [{ id: 'f1', name: 'Treino A', focus: 'Peito', items: ficha.itens }] });
+  const { page, context, fake } = await h.abrir({ estado: base(), armazenamento: { 'freakyfit.v1': arm }, url: '/#/treinar' });
+  try {
+    await page.getByRole('heading', { name: 'Treino A' }).waitFor();
+    await page.evaluate(() => window.FF.Session.start('f1'));
+    await fake.ajustar({ offline: true });
+    await page.evaluate(() => { window.FF.S.d.matricula.ativa = false; window.FF.Session.minimize(); });
+    await page.waitForSelector('.resume-pill');
+    await page.evaluate(async () => {
+      window.FF.Session.start('f1'); // reabre o treino em andamento, não bloqueia
+      window.FF.S.d.active.exercises.forEach(e => e.sets.forEach(s => { s.w = 60; s.r = 10; s.done = true; }));
+      await window.FF.Session.finish();
+    });
+    assert.equal(await page.evaluate(() => window.FF.S.d.sessions.length), 1);
+    assert.equal(await page.evaluate(() => window.FF.S.d.active), null);
+  } finally { await context.close(); }
+});
+
+test('início para matrícula inativa explica em vez de só "Ver fichas"', async () => {
+  const arm = local({ matricula: { id: 'm1', academiaId: ACADEMIA, academiaNome: 'Força Total', ativa: false }, routines: [{ id: 'f1', name: 'Treino A', focus: 'Peito', items: ficha.itens }] });
+  const { page, context } = await h.abrir({ estado: base({ matriculas: [mat({ ativa: false })], offline: true }), armazenamento: { 'freakyfit.v1': arm }, url: '/' });
+  try {
+    await page.getByText('Você não está matriculado em nenhuma academia').first().waitFor();
+  } finally { await context.close(); }
+});

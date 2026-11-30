@@ -9,7 +9,7 @@ const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const CDN = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js';
 
 /* Carrega sw.js num contexto com self/caches falsos. */
-function carregar() {
+function carregar({ cdnFalha = false } = {}) {
   const handlers = {};
   const lojas = new Map(); // nome -> Map(url -> resposta)
   const buscas = [];
@@ -20,7 +20,7 @@ function carregar() {
       const m = loja(nome);
       return {
         async addAll(reqs) { reqs.forEach(r => m.set(r.url, { de: 'rede', url: r.url })); },
-        async add(r) { m.set(r.url, { de: 'rede', url: r.url, modo: r.mode }); },
+        async add(r) { if (cdnFalha && r.url === CDN) throw new Error('CDN fora'); m.set(r.url, { de: 'rede', url: r.url, modo: r.mode }); },
         async put(u, r) { m.set(u, r); },
         async match(u) { return m.get(u); },
       };
@@ -41,7 +41,7 @@ function carregar() {
   };
   const ctx = vm.createContext({
     self, caches, Request, URL, Promise, Response: { error: () => ({ erro: true }) },
-    fetch: async r => { buscas.push(r.url); return { de: 'rede-viva', url: r.url }; },
+    fetch: async r => { const url = r.url || String(r); buscas.push(url); return { ok: true, de: 'rede-viva', url, clone() { return this; } }; },
   });
   const codigo = fs.readFileSync(path.join(raiz, 'sw.js'), 'utf8');
   vm.runInContext(codigo + '\n;globalThis.__sw = { VERSION, SHELL };', ctx);
@@ -87,4 +87,23 @@ test('pedidos ao Supabase não são interceptados', async () => {
   await instalar(w);
   assert.equal(buscar(w, 'https://abc.supabase.co/rest/v1/matriculas'), undefined);
   assert.equal(buscar(w, 'https://abc.supabase.co/auth/v1/token', { method: 'GET' }), undefined);
+});
+
+test('instalação do SHELL não falha se o CDN estiver fora', async () => {
+  const w = carregar({ cdnFalha: true });
+  await instalar(w);
+  const loja = w.lojas.get('freakyfit-v5');
+  assert.ok(loja.has('/index.html'));
+  assert.equal(loja.has(CDN), false);
+});
+
+test('falta no cache: o supabase-js é buscado, guardado e devolvido', async () => {
+  const w = carregar({ cdnFalha: true });
+  await instalar(w);
+  const r = await buscar(w, CDN);
+  assert.equal(r.de, 'rede-viva');
+  assert.deepEqual(w.buscas, [CDN]);
+  assert.equal(w.lojas.get('freakyfit-v5').get(CDN), r);
+  await buscar(w, CDN);
+  assert.deepEqual(w.buscas, [CDN], 'segunda vez vem do cache');
 });
