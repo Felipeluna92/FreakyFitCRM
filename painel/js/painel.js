@@ -223,16 +223,16 @@
       try { await FF.Cloud.signOut(); }
       catch (err) { UI.toast(err.message, 'bad'); return; }
       FP.academia = null; FP.sessao = null; FP.academias = [];
+      lembrar(null);
+      UI.$('#view').innerHTML = '';
+      UI.$('#rail').innerHTML = '';
+      document.title = 'FreakyFit · Painel';
+      history.replaceState(null, '', location.pathname + location.search);
       telas.login();
     },
   });
 
   /* ---------- Layout e rotas ---------- */
-  FP.paginas.alunos = {
-    titulo: 'Alunos',
-    render: () => '<article class="card"><h1 class="section-title">Alunos</h1><p class="muted">A lista de alunos aparece aqui.</p></article>',
-  };
-
   const NAV = [
     { rota: 'alunos', rotulo: 'Alunos', icone: 'list' },
     { rota: 'equipe', rotulo: 'Equipe', icone: 'face', papel: 'gestor' },
@@ -283,7 +283,7 @@
   document.addEventListener('click', e => {
     const el = e.target.closest('[data-act]');
     if (!el) return;
-    const fn = FP.actions[el.dataset.act] || FF.actions[el.dataset.act];
+    const fn = FP.actions[el.dataset.act] || (el.dataset.act === 'modal-close' ? FF.actions['modal-close'] : null);
     if (fn) fn(el, e);
   });
   document.addEventListener('submit', e => {
