@@ -407,3 +407,69 @@ test('sair e entrar com outro usuário no mesmo navegador mostra só a academia 
     assert.deepEqual(erros, []);
   } finally { await context.close(); }
 });
+
+/* ---------- Rodada de correções ---------- */
+test('link do WhatsApp não duplica o 55 nem mantém o zero de tronco', async () => {
+  const matriculas = [
+    mat({ id: 'w1', nome: 'Com Mais 55', telefone: '+55 11 91234-5678', alunoId: null, conviteCodigo: 'AAAA2222' }),
+    mat({ id: 'w2', nome: 'Com Zero', telefone: '011912345678', alunoId: null, conviteCodigo: 'BBBB2222' }),
+    mat({ id: 'w3', nome: 'Com Cinquenta e Cinco', telefone: '5511912345678', alunoId: null, conviteCodigo: 'CCCC2222' }),
+  ];
+  const { page, context } = await h.abrir({ estado: comProf({ matriculas }), url: '/painel/#/aluno/w1' });
+  try {
+    await entrar(page);
+    for (const id of ['w1', 'w2', 'w3']) {
+      await page.evaluate(i => { location.hash = `#/aluno/${i}`; }, id);
+      const a = page.locator('#aluno-convite').getByRole('link', { name: 'WhatsApp' });
+      await page.waitForFunction(i => document.querySelector('#aluno-root')?.dataset.mid === i && document.querySelector('#aluno-convite a[href*="wa.me"]'), id);
+      assert.match(await a.getAttribute('href'), /^https:\/\/wa\.me\/5511912345678\?text=/, id);
+    }
+  } finally { await context.close(); }
+});
+
+test('fechar o editor com alterações pede confirmação; sem alterações fecha direto', async () => {
+  const { page, context, fake } = await h.abrir({ estado: comProf({ matriculas: [mat()] }), url: `/painel/#/aluno/${M1}` });
+  try {
+    await entrar(page);
+    await page.getByRole('button', { name: 'Nova ficha' }).click();
+    await page.keyboard.press('Escape'); // sem alteração
+    await page.locator('.ficha-editor').waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: 'Nova ficha' }).click();
+    await page.fill('#fi-nome', 'Rascunho');
+    await page.getByRole('button', { name: 'Adicionar exercício' }).click();
+    for (const fechar of [() => page.keyboard.press('Escape'), () => page.locator('.ficha-editor [data-act=modal-close][aria-label=Fechar]').click(), () => page.locator('.ficha-editor').getByRole('button', { name: 'Cancelar' }).click(), () => page.mouse.click(5, 5)]) {
+      await fechar();
+      await page.getByText('Descartar alterações?').waitFor();
+      await page.locator('.modal-layer').last().getByRole('button', { name: 'Cancelar' }).click();
+      await page.getByText('Descartar alterações?').waitFor({ state: 'detached' });
+      assert.equal(await page.locator('.ficha-editor .editor-item').count(), 1, 'editor continua com os itens');
+      assert.equal(await page.inputValue('#fi-nome'), 'Rascunho');
+    }
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Descartar', exact: true }).click();
+    await page.locator('.ficha-editor').waitFor({ state: 'detached' });
+    assert.equal((await fake.estado()).fichas.length, 0);
+    // depois de fechar, o fechamento volta ao normal (confirmação genérica não é interceptada)
+    await page.getByRole('button', { name: 'Nova ficha' }).click();
+    await page.fill('#fi-nome', 'X');
+    await page.getByRole('button', { name: 'Adicionar exercício' }).click();
+    await page.locator('#fi-salvar').click();
+    await page.locator('.ficha-row', { hasText: 'X' }).waitFor();
+    assert.equal(await page.locator('.modal-layer:not(.closing)').count(), 0);
+  } finally { await context.close(); }
+});
+
+test('ordem da nova ficha é o maior ordem existente + 1', async () => {
+  const item = [{ exerciseId: 'supino-reto', sets: 3, repMin: 8, repMax: 12, rest: 90 }];
+  const fichas = [{ id: 'f1', matriculaId: M1, nome: 'A', foco: '', ordem: 0, itens: item }, { id: 'f2', matriculaId: M1, nome: 'C', foco: '', ordem: 2, itens: item }];
+  const { page, context, fake } = await h.abrir({ estado: comProf({ matriculas: [mat()], fichas }), url: `/painel/#/aluno/${M1}` });
+  try {
+    await entrar(page);
+    await page.getByRole('button', { name: 'Nova ficha' }).click();
+    await page.fill('#fi-nome', 'D');
+    await page.getByRole('button', { name: 'Adicionar exercício' }).click();
+    await page.locator('#fi-salvar').click();
+    await page.locator('.ficha-row', { hasText: 'D' }).waitFor();
+    assert.equal((await fake.estado()).fichas.find(f => f.nome === 'D').ordem, 3);
+  } finally { await context.close(); }
+});

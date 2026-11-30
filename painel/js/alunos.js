@@ -28,7 +28,8 @@
   /* ---------- Convite ---------- */
   function linkConvite(codigo) { return `${location.origin}/?convite=${codigo}`; }
   function linkWhatsApp(a, link) {
-    const digitos = soDigitos(a.telefone);
+    let digitos = soDigitos(a.telefone).replace(/^0+/, ''); // zero de tronco
+    if (/^55\d{10,11}$/.test(digitos)) digitos = digitos.slice(2); // já traz o código do país
     if (!digitos) return null;
     const texto = `Olá, ${a.nome}! Seu acesso ao FreakyFit da ${FP.academia.nome}: ${link}`;
     return `https://wa.me/55${digitos}?text=${encodeURIComponent(texto)}`;
@@ -244,11 +245,11 @@
       FP.render();
     } catch (err) { UI.toast(err.message, 'bad'); }
   };
-  FP.actions['ficha-nova'] = () => { if (mesmo()) FP.Fichas.abrir(atual.mid, null, { ordem: atual.fichas.length }); };
+  FP.actions['ficha-nova'] = () => { if (mesmo()) FP.Fichas.abrir(atual.mid, null, { ordem: atual.fichas.reduce((m, f) => Math.max(m, f.ordem), -1) + 1 }); };
   FP.actions['ficha-editar'] = el => {
     if (!mesmo()) return;
     const f = atual.fichas.find(x => x.id === el.dataset.id);
-    if (f) FP.Fichas.abrir(atual.mid, f, { ordem: atual.fichas.length });
+    if (f) FP.Fichas.abrir(atual.mid, f);
   };
   FP.actions['ficha-excluir'] = async el => {
     if (!mesmo()) return;

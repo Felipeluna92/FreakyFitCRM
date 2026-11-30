@@ -23,6 +23,18 @@
       itens: ficha ? ficha.itens.map(i => ({ ...i })) : [],
     };
     let layer = null, host = null;
+    const original = UI.closeModal;
+    /* Estado do formulário como texto, para saber se há alteração não salva. */
+    const foto = () => JSON.stringify([rascunho.nome, rascunho.foco, rascunho.itens.map(i => [i.exerciseId, String(i.sets), String(i.repMin), String(i.repMax), String(i.rest)])]);
+    let inicial = foto(), salvo = false;
+    const sujo = () => { if (layer && host && !salvo) ler(); return !salvo && foto() !== inicial; };
+    /* Enquanto o editor é o modal do topo, Esc, fundo, X e Cancelar passam por aqui. */
+    const topo = () => [...UI.$('#modal-root').children].filter(l => !l.classList.contains('closing')).pop();
+    UI.closeModal = function (...args) {
+      if (!layer || topo() !== layer || !sujo()) return original.apply(UI, args);
+      UI.confirm({ title: 'Descartar alterações?', text: 'A ficha ainda não foi salva. Se fechar agora, o que você preencheu será perdido.', ok: 'Descartar', danger: true })
+        .then(ok => { if (ok) original.apply(UI, args); });
+    };
 
     const campo = (k, rotulo, i, v) => `<label class="field"><span>${rotulo}</span><input class="input" data-k="${k}" data-i="${i}" inputmode="numeric" value="${U.esc(v)}"></label>`;
     const desenhar = () => {
@@ -76,6 +88,7 @@
       btn.disabled = true; btn.classList.add('loading');
       try {
         await FF.Cloud.salvarFicha(matriculaId, { ...(ficha ? { id: ficha.id } : {}), nome, foco: rascunho.foco.trim(), itens, ordem: ficha ? ficha.ordem : ordem });
+        salvo = true;
         UI.closeModal();
         UI.toast('Ficha salva.');
         FP.render();
@@ -98,6 +111,7 @@
         </div>
         <p class="fi-erro" id="fi-erro" role="alert" hidden></p>`,
       foot: '<button class="btn btn-ghost" data-act="modal-close">Cancelar</button><button class="btn btn-primary" id="fi-salvar">Salvar ficha</button>',
+      onClose() { UI.closeModal = original; },
       onOpen(l) {
         layer = l;
         host = l.querySelector('#fi-itens');
