@@ -69,8 +69,11 @@
   FF.refresh = () => FF.render(false, true);
 
   FF.restart = async (removeAccount = false) => {
+    if (removeAccount) {
+      /* Encerra a sessão antes de apagar: se falhar, nada é perdido. */
+      try { await FF.Auth.remove(); } catch (err) { UI.toast(err.message, 'bad'); return; }
+    }
     await S.reset();
-    if (removeAccount) await FF.Auth.remove();
     document.querySelector('.resume-pill')?.remove();
     UI.$('#session-root').innerHTML = '';
     FF.Onboarding.step = 0;

@@ -23,15 +23,19 @@ function montar(resp = () => ({ data: null, error: null })) {
   const client = {
     rpc: (nome, params) => reg({ rpc: nome, params }),
     from,
-    auth: Object.fromEntries(['getSession', 'signUp', 'signInWithPassword', 'signOut', 'resetPasswordForEmail']
-      .map(n => [n, (...args) => reg({ auth: n, args })])),
+    auth: {
+      ...Object.fromEntries(['getSession', 'signUp', 'signInWithPassword', 'signOut', 'resetPasswordForEmail', 'updateUser']
+        .map(n => [n, (...args) => reg({ auth: n, args })])),
+      onAuthStateChange: cb => { eventos.push(cb); return { data: { subscription: {} } }; },
+    },
   };
   let criado;
+  const eventos = [];
   const w = carregar(['js/cloud.js'], {
     FF_CONFIG: { supabaseUrl: 'https://x.supabase.co', supabaseAnonKey: 'anon' },
     supabase: { createClient: (...a) => { criado = a; return client; } },
   });
-  return { C: w.FF.Cloud, calls, criado: () => criado };
+  return { C: w.FF.Cloud, calls, eventos, criado: () => criado };
 }
 const ok = data => ({ data, error: null });
 const falha = (message, extra = {}) => ({ data: null, error: { message, ...extra } });
@@ -62,7 +66,21 @@ test('conta: session, signUp, signIn, signOut, resetPassword', async () => {
 
   m = montar(); await m.C.signIn('a@b.c', 'x');
   assert.deepEqual(m.calls[0], { auth: 'signInWithPassword', args: [{ email: 'a@b.c', password: 'x' }] });
-  m = montar(); await m.C.signOut(); assert.equal(m.calls[0].auth, 'signOut');
+  m = montar(); await m.C.signOut();
+  assert.deepEqual(m.calls.at(-1), { auth: 'signOut', args: [{ scope: 'local' }] }, 'sempre encerra a sessão local');
+  // sem rede a revogação global falha, mas o logout local acontece
+  let n = 0;
+  m = montar(() => { if (n++ === 0) throw new TypeError('Failed to fetch'); return ok(null); });
+  await m.C.signOut();
+  assert.deepEqual(m.calls.at(-1).args, [{ scope: 'local' }]);
+  // recuperação de senha
+  m = montar();
+  assert.equal(m.C.emRecuperacao(), false);
+  m.eventos[0]('PASSWORD_RECOVERY');
+  assert.equal(m.C.emRecuperacao(), true);
+  await m.C.atualizarSenha('nova-senha-1');
+  assert.deepEqual(m.calls.at(-1), { auth: 'updateUser', args: [{ password: 'nova-senha-1' }] });
+  assert.equal(m.C.emRecuperacao(), false);
   m = montar(); await m.C.resetPassword('a@b.c');
   assert.deepEqual(m.calls[0], { auth: 'resetPasswordForEmail', args: ['a@b.c', { redirectTo: 'https://app.test/' }] });
 });

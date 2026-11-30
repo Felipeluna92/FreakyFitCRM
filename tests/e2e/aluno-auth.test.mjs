@@ -87,7 +87,7 @@ test('convite inválido mostra o erro e é descartado', async () => {
   const estado = { users: [usuario(A, 'ana@exemplo.com')], sessao: A };
   const { page, context } = await h.abrir({ estado, url: '/?convite=ZZZZ2222' });
   try {
-    await page.getByText('Convite inválido ou já usado.').waitFor();
+    await page.getByText('Convite inválido ou já usado').waitFor();
     assert.equal(await page.evaluate(() => localStorage.getItem('ff.convite')), null);
   } finally { await context.close(); }
 });
@@ -140,5 +140,121 @@ test('sair sem treino pendente não pede confirmação', async () => {
   try {
     await page.locator('article', { hasText: 'Conta' }).filter({ hasText: 'ana@exemplo.com' }).getByRole('button', { name: 'Sair' }).click();
     await page.waitForSelector('input[name=email]');
+  } finally { await context.close(); }
+});
+
+const academia = { id: ACADEMIA, nome: 'Força Total', criadaEm: '2026-01-01T00:00:00Z' };
+const matriculaConvite = { id: 'm1', academiaId: ACADEMIA, nome: 'Maria', telefone: null, professorId: null, alunoId: null, ativa: true, conviteCodigo: 'ABCD2345', criadaEm: 1 };
+
+test('sair sem internet encerra a sessão local', async () => {
+  const local = { onboarded: true, ownerId: A, sessions: [], enviados: [] };
+  const estado = { users: [usuario(A, 'ana@exemplo.com')], sessao: A, offline: true };
+  const { page, context, fake } = await h.abrir({ estado, armazenamento: { 'freakyfit.v1': local }, url: '/#/ajustes' });
+  try {
+    await page.locator('article', { hasText: 'Conta' }).filter({ hasText: 'ana@exemplo.com' }).getByRole('button', { name: 'Sair' }).click();
+    await page.waitForSelector('input[name=email]');
+    assert.equal((await fake.estado()).sessao, null);
+    await page.reload();
+    await page.waitForSelector('input[name=email]');
+    assert.equal(await page.locator('.onboard').count(), 0);
+  } finally { await context.close(); }
+});
+
+test('apagar tudo sem internet também encerra a sessão', async () => {
+  const local = { onboarded: true, ownerId: A, sessions: [treino('s1', 1e12)], enviados: ['s1'] };
+  const estado = { users: [usuario(A, 'ana@exemplo.com')], sessao: A, offline: true };
+  const { page, context, fake } = await h.abrir({ estado, armazenamento: { 'freakyfit.v1': local }, url: '/#/ajustes' });
+  try {
+    await page.getByRole('button', { name: 'Apagar todos os dados' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Apagar tudo' }).click();
+    await page.waitForSelector('input[name=email]');
+    assert.equal((await fake.estado()).sessao, null);
+    assert.equal(await page.evaluate(() => window.FF.S.d.sessions.length), 0);
+  } finally { await context.close(); }
+});
+
+test('convite fica guardado se a rede falha e é consumido depois', async () => {
+  const estado = {
+    users: [usuario(A, 'ana@exemplo.com')], academias: [academia], matriculas: [matriculaConvite], offline: true,
+  };
+  const { page, context, fake } = await h.abrir({ estado, url: '/?convite=abcd2345' });
+  try {
+    await page.fill('input[name=email]', 'ana@exemplo.com');
+    await page.fill('input[name=password]', 'senha-forte-1');
+    // sem internet o login falha; liga a rede e entra
+    await fake.ajustar({ offline: false });
+    await page.locator('form[data-form=auth-login] button:not([type=button])').click();
+    await page.waitForSelector('.gate', { state: 'detached' });
+    assert.equal((await fake.estado()).matriculas[0].alunoId, A);
+    assert.equal(await page.evaluate(() => localStorage.getItem('ff.convite')), null);
+  } finally { await context.close(); }
+});
+
+test('convite não consumido por falta de rede permanece até haver conexão', async () => {
+  const estado = { users: [usuario(A, 'ana@exemplo.com')], sessao: A, academias: [academia], matriculas: [matriculaConvite], offline: true };
+  const { page, context, fake } = await h.abrir({ estado, url: '/?convite=ABCD2345' });
+  try {
+    await page.getByText('Sem conexão com a internet.').waitFor();
+    assert.equal(await page.evaluate(() => localStorage.getItem('ff.convite')), 'ABCD2345');
+    assert.equal((await fake.estado()).matriculas[0].alunoId, null);
+    await fake.ajustar({ offline: false });
+    await page.goto('/');
+    await page.getByText('Bem-vindo à Força Total!').waitFor();
+    assert.equal(await page.evaluate(() => localStorage.getItem('ff.convite')), null);
+    assert.equal((await fake.estado()).matriculas[0].alunoId, A);
+  } finally { await context.close(); }
+});
+
+test('recuperação de senha: nova senha e entrada', async () => {
+  const estado = { users: [usuario(A, 'ana@exemplo.com')] };
+  const { page, context, fake } = await h.abrir({ estado });
+  try {
+    await page.getByRole('button', { name: 'Esqueci minha senha' }).click();
+    await page.fill('input[name=email]', 'ana@exemplo.com');
+    await page.locator('form[data-form=auth-forgot] button:not([type=button])').click();
+    await page.getByText('Verifique seu e-mail').waitFor();
+    await fake.iniciarRecuperacao('ana@exemplo.com'); // abre o link do e-mail
+    await page.goto('/');
+    await page.getByRole('heading', { name: 'Nova senha' }).waitFor();
+    await page.fill('input[name=password]', 'curta');
+    await page.fill('input[name=confirm]', 'curta');
+    await page.locator('form[data-form=auth-newpass] button:not([type=button])').click();
+    assert.match(await page.locator('.gate-err').innerText(), /ao menos 8 caracteres/);
+    await page.fill('input[name=password]', 'outra-senha-9');
+    await page.fill('input[name=confirm]', 'outra-senha-9');
+    await page.locator('form[data-form=auth-newpass] button:not([type=button])').click();
+    await page.waitForSelector('.gate', { state: 'detached' });
+    const e = await fake.estado();
+    assert.equal(e.users[0].senha, 'outra-senha-9');
+    assert.equal(e.recuperacao, false);
+  } finally { await context.close(); }
+});
+
+test('fake: treino é carimbado pela matrícula vigente na hora em que começou', async () => {
+  const d = 86400000, agora = Date.now();
+  const mat = (id, inicio, fim, ativa) => ({ id, academiaId: id, nome: 'Ana', alunoId: A, ativa, conviteCodigo: id, criadaEm: 1, inicio, fim });
+  const estado = {
+    users: [usuario(A, 'ana@exemplo.com')], sessao: A,
+    academias: [{ id: 'g1', nome: 'G1', criadaEm: '' }, { id: 'g2', nome: 'G2', criadaEm: '' }],
+    matriculas: [mat('g1', agora - 30 * d, agora - 10 * d, false), mat('g2', agora - 10 * d, null, true)],
+  };
+  const { page, context } = await h.abrir({ estado });
+  try {
+    const r = await page.evaluate(async ([agora, d]) => {
+      const s = (id, t) => ({ id, startedAt: t, endedAt: t + 1000 });
+      await FF.Cloud.enviarTreino(s('antigo', agora - 20 * d));
+      await FF.Cloud.enviarTreino(s('atual', agora - d));
+      await FF.Cloud.enviarTreino(s('antigo', agora - 20 * d)); // idempotente
+      await FF.Cloud.enviarTreino(s('orfao', agora - 50 * d));
+      await FF.Cloud.enviarTreino(s('relogio', agora - 10 * d - 3600000)); // 1h antes da matrícula atual
+      return window.__fake.estado();
+    }, [agora, d]);
+    const acad = id => r.treinos.find(t => t.id === id).academiaId;
+    assert.equal(r.treinos.length, 4);
+    assert.equal(acad('antigo'), 'g1');
+    assert.equal(acad('atual'), 'g2');
+    assert.equal(acad('orfao'), null);
+    assert.equal(acad('relogio'), 'g1', 'vigente na hora do início vence a tolerância de 24h');
+    assert.equal(r.presencas.length, 3);
   } finally { await context.close(); }
 });

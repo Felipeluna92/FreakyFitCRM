@@ -8,6 +8,12 @@
     ? window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, { auth: { persistSession: true, storageKey: 'freakyfit.sb' } })
     : null;
 
+  /* Recuperação de senha: o supabase-js consome o hash do link ao iniciar, então o estado é capturado aqui. */
+  let recuperando = /(^|[#&])type=recovery(&|$)/.test(location.hash || '');
+  if (client && client.auth && client.auth.onAuthStateChange) {
+    client.auth.onAuthStateChange(evento => { if (evento === 'PASSWORD_RECOVERY') recuperando = true; });
+  }
+
   const SEM_REDE = 'Sem conexão com a internet.';
   const SEM_PERMISSAO = 'Você não tem permissão para esta ação.';
   /* Recusa definitiva de um treino: só raise exception nossa (P0001) e dado inválido (22xxx).
@@ -111,7 +117,16 @@
       return { confirmar: !(d && d.session) };
     },
     async signIn(email, senha) { await chamar(c => c.auth.signInWithPassword({ email, password: senha })); },
-    async signOut() { await chamar(c => c.auth.signOut()); },
+    /* Sempre encerra a sessão local (funciona sem internet). A revogação global é só um extra: falha ignorada. */
+    async signOut() {
+      try { await usar().auth.signOut({ scope: 'global' }); } catch (_) { /* sem rede: segue para o local */ }
+      await chamar(c => c.auth.signOut({ scope: 'local' }));
+    },
+    emRecuperacao() { return recuperando; },
+    async atualizarSenha(senha) {
+      await chamar(c => c.auth.updateUser({ password: senha }));
+      recuperando = false;
+    },
     async resetPassword(email) {
       await chamar(c => c.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname }));
     },
@@ -119,7 +134,7 @@
     minhaMatricula,
     async aceitarConvite(codigo) {
       const r = primeira(await rpc('aceitar_convite', { p_codigo: codigo }));
-      if (!r) throw new Error('Convite inválido ou já usado.');
+      if (!r) throw Object.assign(new Error('Convite inválido ou já usado.'), { permanente: true });
       return { academiaNome: r.academia_nome };
     },
     async minhasFichas() {

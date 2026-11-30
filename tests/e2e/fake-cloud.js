@@ -9,6 +9,8 @@
   const ALFABETO = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
   const SEM_REDE = 'Sem conexão com a internet.';
   const SEM_PERMISSAO = 'Você não tem permissão para esta ação.';
+  /* Erro que o banco levanta com raise exception (P0001): o app trata como recusa definitiva. */
+  const recusa = msg => Object.assign(new Error(msg), { permanente: true });
 
   /* ---------- Estado ---------- */
   const vazio = () => ({
@@ -16,13 +18,14 @@
     sessao: null,       // userId de quem está logado
     academias: [],      // { id, nome, criadaEm }
     membros: [],        // { academiaId, userId, papeis: [] }
-    matriculas: [],     // { id, academiaId, nome, telefone, professorId, alunoId, ativa, conviteCodigo, criadaEm }
+    matriculas: [],     // { id, academiaId, nome, telefone, professorId, alunoId, ativa, conviteCodigo, criadaEm, inicio, fim }
     fichas: [],         // { id, matriculaId, nome, foco, itens, ordem }
     treinos: [],        // { id, alunoId, academiaId, matriculaId, sessao }
     presencas: [],      // { alunoId, academiaId, dia }
     admins: [],         // userIds
     exigirConfirmacao: false,
     offline: false,
+    recuperacao: false, // true depois de abrir o link de "esqueci minha senha"
   });
   function ler() {
     let cru = null;
@@ -68,29 +71,38 @@
     const p = papeisEm(e, userId, mat.academiaId);
     return p.includes('gestor') || (p.includes('professor') && mat.professorId === userId);
   }
+  function exigirGestorOuAdmin(e, academiaId) {
+    const u = logado(e);
+    if (!e.admins.includes(u.id) && !papeisEm(e, u.id, academiaId).includes('gestor')) throw recusa('Apenas o gestor da academia pode alterar a equipe');
+  }
   function matriculaVisivel(e, id, regra = podeVer) {
     const u = logado(e);
     const mat = e.matriculas.find(m => m.id === id);
-    if (!mat || !regra(e, u.id, mat)) throw new Error(SEM_PERMISSAO);
+    if (!mat || !regra(e, u.id, mat)) throw recusa(SEM_PERMISSAO);
     return mat;
   }
-  function exigirPapel(e, academiaId, ...aceitos) {
+  /* Papel exigido pelas RPCs do banco; msg é o texto exato do raise exception. */
+  function exigirPapel(e, academiaId, aceitos, msg) {
     const u = logado(e);
-    if (!papeisEm(e, u.id, academiaId).some(p => aceitos.includes(p))) throw new Error(SEM_PERMISSAO);
+    if (!papeisEm(e, u.id, academiaId).some(p => aceitos.includes(p))) throw recusa(msg);
     return u;
   }
-  const exigirAdmin = e => {
-    const u = logado(e);
-    if (!e.admins.includes(u.id)) throw new Error(SEM_PERMISSAO);
-    return u;
-  };
 
   /* ---------- Conversões ---------- */
   const academiaDe = (e, id) => e.academias.find(a => a.id === id);
   const paraMatricula = (e, m) => ({ id: m.id, academiaId: m.academiaId, academiaNome: academiaDe(e, m.academiaId).nome, ativa: m.ativa });
   const paraFicha = f => ({ id: f.id, nome: f.nome, foco: f.foco, itens: f.itens, ordem: f.ordem });
   const ordenar = fichas => fichas.slice().sort((a, b) => a.ordem - b.ordem).map(paraFicha);
+  const inicioDe = m => m.inicio ?? m.criadaEm;
   const ativaDe = (e, userId) => e.matriculas.find(m => m.alunoId === userId && m.ativa) || null;
+
+  /* Matrícula em vigor quando o treino começou (espelha treinos_carimbar): inicio <= t e (sem fim ou fim >= t),
+     a mais recente; senão, relógio atrasado: matrícula iniciada até 24h depois de t. */
+  function matriculaDoTreino(e, userId, t) {
+    const dele = e.matriculas.filter(m => m.alunoId === userId).sort((a, b) => inicioDe(b) - inicioDe(a));
+    return dele.find(m => inicioDe(m) <= t && (m.fim == null || m.fim >= t))
+      || dele.find(m => inicioDe(m) > t && inicioDe(m) <= t + 86400000) || null;
+  }
 
   FF.Cloud = {
     ready: true,
@@ -120,27 +132,39 @@
         e.sessao = u.id;
       });
     },
-    async signOut() { servidor(e => { e.sessao = null; }); },
+    /* Só limpa a sessão local: funciona sem internet (como signOut({ scope: 'local' })). */
+    async signOut() { const e = ler(); e.sessao = null; e.recuperacao = false; gravar(e); },
+    emRecuperacao() { return !!ler().recuperacao && !!ler().sessao; },
+    async atualizarSenha(senha) {
+      servidor(e => {
+        const u = logado(e);
+        if (String(senha).length < 8) throw new Error('Senha fraca. Use ao menos 8 caracteres.');
+        u.senha = senha;
+        e.recuperacao = false;
+      });
+    },
     async resetPassword() { servidor(() => {}); }, // o Supabase não revela se o e-mail existe
 
     /* ----- Aluno ----- */
     async minhaMatricula() {
       return servidor(e => {
         const u = logado(e);
-        const minhas = e.matriculas.filter(m => m.alunoId === u.id);
-        const m = minhas.find(x => x.ativa) || minhas.sort((a, b) => b.criadaEm - a.criadaEm)[0];
+        const minhas = e.matriculas.filter(m => m.alunoId === u.id)
+          .sort((a, b) => (b.ativa - a.ativa) || (inicioDe(b) - inicioDe(a)) || (b.criadaEm - a.criadaEm));
+        const m = minhas[0];
         return m ? paraMatricula(e, m) : null;
       });
     },
     async aceitarConvite(codigo) {
       return servidor(e => {
-        const u = logado(e);
+        const u = e.users.find(x => x.id === e.sessao);
+        if (!u) throw recusa('Faça login para aceitar o convite');
         const cod = String(codigo || '').trim().toUpperCase();
         const m = e.matriculas.find(x => x.conviteCodigo === cod && !x.alunoId && x.ativa);
-        if (!m) throw new Error('Convite inválido ou já usado.');
-        const atual = ativaDe(e, u.id);
-        if (atual) throw new Error('Você já está matriculado em outra academia');
+        if (!m) throw recusa('Convite inválido ou já usado');
+        if (ativaDe(e, u.id)) throw recusa('Você já está matriculado em outra academia');
         m.alunoId = u.id;
+        m.inicio = Date.now();
         return { academiaNome: academiaDe(e, m.academiaId).nome };
       });
     },
@@ -153,9 +177,10 @@
     async enviarTreino(sessao) {
       servidor(e => {
         const u = logado(e);
-        if (e.treinos.some(t => t.id === sessao.id)) return; // idempotente
-        if (!sessao.id || !(sessao.startedAt > 0)) throw Object.assign(new Error('Treino inválido.'), { permanente: true });
-        const m = ativaDe(e, u.id); // simplificação: matrícula vigente agora, não na hora do início
+        if (e.treinos.some(t => t.id === sessao.id && t.alunoId === u.id)) return; // idempotente
+        if (!sessao.id || !(sessao.startedAt > 0)) throw recusa('Data do treino inválida.');
+        if (sessao.startedAt > Date.now() + 86400000) throw recusa('Data do treino inválida.');
+        const m = matriculaDoTreino(e, u.id, sessao.startedAt);
         e.treinos.push({ id: sessao.id, alunoId: u.id, academiaId: m ? m.academiaId : null, matriculaId: m ? m.id : null, sessao });
         if (m) {
           const d = dia(sessao.startedAt);
@@ -181,7 +206,7 @@
     },
     async listarAlunos(academiaId) {
       return servidor(e => {
-        const u = exigirPapel(e, academiaId, 'gestor', 'recepcao', 'professor');
+        const u = logado(e); // security invoker: a RLS só devolve o que o papel enxerga (sem papel, lista vazia)
         return e.matriculas.filter(m => m.academiaId === academiaId && podeVer(e, u.id, m)).map(m => {
           const prof = e.users.find(x => x.id === m.professorId);
           const dias = e.presencas.filter(p => p.alunoId === m.alunoId && p.academiaId === academiaId).map(p => p.dia).sort();
@@ -195,9 +220,9 @@
     },
     async criarAluno(academiaId, { nome, telefone, professorId }) {
       return servidor(e => {
-        exigirPapel(e, academiaId, 'gestor', 'recepcao');
-        if (!String(nome || '').trim()) throw new Error('Informe o nome do aluno.');
-        if (professorId && !papeisEm(e, professorId, academiaId).includes('professor')) throw new Error('O professor informado não pertence a esta academia.');
+        exigirPapel(e, academiaId, ['gestor', 'recepcao'], 'Apenas gestor ou recepção da academia pode matricular alunos');
+        if (!String(nome || '').trim()) throw recusa('Informe o nome do aluno');
+        if (professorId && !papeisEm(e, professorId, academiaId).includes('professor')) throw recusa('Professor inválido');
         const m = {
           id: uuid(), academiaId, nome: nome.trim(), telefone: telefone || null, professorId: professorId || null,
           alunoId: null, ativa: true, conviteCodigo: codigoNovo(e), criadaEm: Date.now(),
@@ -209,9 +234,9 @@
     async desativarMatricula(matriculaId) {
       servidor(e => {
         const m = e.matriculas.find(x => x.id === matriculaId);
-        if (!m) throw new Error(SEM_PERMISSAO);
-        exigirPapel(e, m.academiaId, 'gestor', 'recepcao');
-        m.ativa = false;
+        if (!m) throw recusa('Matrícula não encontrada');
+        exigirPapel(e, m.academiaId, ['gestor', 'recepcao'], 'Apenas gestor ou recepção da academia pode desativar matrículas');
+        if (m.ativa) { m.ativa = false; m.fim = Date.now(); }
       });
     },
     async treinosDoAluno(matriculaId) {
@@ -238,7 +263,7 @@
         if (!String(ficha.nome || '').trim()) throw new Error('Informe o nome da ficha.');
         const campos = { nome: ficha.nome, foco: ficha.foco || '', itens: ficha.itens || [], ordem: ficha.ordem || 0 };
         let f = ficha.id && e.fichas.find(x => x.id === ficha.id && x.matriculaId === matriculaId);
-        if (ficha.id && !f) throw new Error(SEM_PERMISSAO);
+        if (ficha.id && !f) throw recusa(SEM_PERMISSAO);
         if (f) Object.assign(f, campos);
         else e.fichas.push((f = { id: uuid(), matriculaId, ...campos }));
         return paraFicha(f);
@@ -254,7 +279,7 @@
     },
     async listarEquipe(academiaId) {
       return servidor(e => {
-        exigirPapel(e, academiaId, 'gestor', 'recepcao', 'professor');
+        if (!e.admins.includes(logado(e).id) && !papeisEm(e, e.sessao, academiaId).length) throw recusa('Você não pertence a esta academia');
         return e.membros.filter(m => m.academiaId === academiaId).map(m => {
           const u = e.users.find(x => x.id === m.userId);
           return { userId: u.id, nome: u.nome, email: u.email, papeis: m.papeis.slice() };
@@ -263,10 +288,11 @@
     },
     async adicionarMembro(academiaId, email, papel) {
       servidor(e => {
-        exigirPapel(e, academiaId, 'gestor');
-        if (!['gestor', 'recepcao', 'professor'].includes(papel)) throw new Error('Papel inválido.');
+        exigirGestorOuAdmin(e, academiaId);
+        if (!['gestor', 'recepcao', 'professor'].includes(papel)) throw recusa('Papel inválido');
+        if (!academiaDe(e, academiaId)) throw recusa('Academia não encontrada');
         const u = e.users.find(x => x.email === String(email).trim().toLowerCase());
-        if (!u) throw new Error('Nenhuma conta encontrada para este e-mail');
+        if (!u) throw recusa('Nenhuma conta encontrada para este e-mail');
         let m = e.membros.find(x => x.userId === u.id && x.academiaId === academiaId);
         if (!m) e.membros.push((m = { academiaId, userId: u.id, papeis: [] }));
         if (!m.papeis.includes(papel)) m.papeis.push(papel);
@@ -274,7 +300,8 @@
     },
     async removerMembro(academiaId, userId, papel) {
       servidor(e => {
-        exigirPapel(e, academiaId, 'gestor');
+        exigirGestorOuAdmin(e, academiaId);
+        if (!['gestor', 'recepcao', 'professor'].includes(papel)) throw recusa('Papel inválido');
         const m = e.membros.find(x => x.userId === userId && x.academiaId === academiaId);
         if (!m) return;
         m.papeis = m.papeis.filter(p => p !== papel);
@@ -294,9 +321,11 @@
     },
     async criarAcademia(nome, emailGestor) {
       return servidor(e => {
-        exigirAdmin(e);
+        if (!e.admins.includes(logado(e).id)) throw recusa('Apenas o administrador da plataforma pode criar academias');
+        if (!String(nome || '').trim()) throw recusa('Informe o nome da academia');
         const g = e.users.find(x => x.email === String(emailGestor).trim().toLowerCase());
-        if (!g) throw new Error('Nenhuma conta encontrada para este e-mail');
+        if (!g) throw recusa('Nenhuma conta encontrada para este e-mail');
+        nome = nome.trim();
         const a = { id: uuid(), nome, criadaEm: new Date().toISOString() };
         e.academias.push(a);
         e.membros.push({ academiaId: a.id, userId: g.id, papeis: ['gestor'] });
@@ -318,6 +347,16 @@
       if (!u) throw new Error('Nenhuma conta encontrada para este e-mail');
       u.confirmado = true;
       if (entrar) e.sessao = u.id;
+      gravar(e);
+    },
+    /* Simula abrir o link de recuperação de senha: a pessoa fica logada em modo de recuperação. */
+    iniciarRecuperacao(email) {
+      const e = ler();
+      const u = e.users.find(x => x.email === String(email).trim().toLowerCase());
+      if (!u) throw new Error('Nenhuma conta encontrada para este e-mail');
+      u.confirmado = true;
+      e.sessao = u.id;
+      e.recuperacao = true;
       gravar(e);
     },
   };

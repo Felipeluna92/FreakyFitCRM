@@ -123,6 +123,18 @@
         </form>
         <button type="button" class="btn btn-ghost btn-block" data-act="auth-back">Voltar</button>`);
     },
+    novaSenha() {
+      show(`<span class="eyebrow">Recuperar acesso</span>
+        <h1 class="gate-title">Nova senha</h1>
+        <p class="muted">Escolha a senha que você vai usar daqui para frente.</p>
+        <form data-form="auth-newpass" class="stack gate-form" novalidate>
+          ${passField('password', 'Nova senha', 'new-password')}
+          ${strength}
+          ${passField('confirm', 'Confirmar senha', 'new-password')}
+          <p class="gate-err" role="alert"></p>
+          <button class="btn btn-primary btn-lg btn-block">Salvar senha</button>
+        </form>`);
+    },
     linkEnviado(email) {
       show(`<span class="eyebrow">Recuperar acesso</span>
         <h1 class="gate-title">Verifique seu e-mail</h1>
@@ -152,10 +164,12 @@
       try {
         const r = await FF.Cloud.aceitarConvite(codigo);
         UI.toast(`Bem-vindo à ${r.academiaNome}!`);
+        apagarConvite();
       } catch (err) {
         UI.toast(err.message, 'bad');
+        /* Falha transitória (sem rede): o convite fica guardado para a próxima entrada. */
+        if (err && err.permanente) apagarConvite();
       }
-      apagarConvite();
     }
     liberar();
   }
@@ -166,6 +180,7 @@
     let sessao = null;
     try { sessao = await FF.Cloud.session(); } catch (_) { /* sem sessão legível */ }
     if (!sessao) { screens.login(); return; }
+    if (FF.Cloud.emRecuperacao()) { atual = sessao; screens.novaSenha(); return; }
     await entrar(sessao);
   }
 
@@ -193,6 +208,14 @@
       return busy(form, async () => {
         const r = await FF.Cloud.signUp(email, v.password, nome);
         if (r.confirmar) { screens.confirmar(email); return; }
+        await entrar(await FF.Cloud.session());
+      });
+    },
+    'auth-newpass': (v, form) => {
+      if (v.password.length < 8) { UI.fail(form.elements.password); return formError(form, 'A senha precisa ter ao menos 8 caracteres.'); }
+      if (v.password !== v.confirm) { UI.fail(form.elements.confirm); return formError(form, 'As senhas não são iguais.'); }
+      return busy(form, async () => {
+        await FF.Cloud.atualizarSenha(v.password);
         await entrar(await FF.Cloud.session());
       });
     },
@@ -247,7 +270,7 @@
     name: () => (atual && atual.nome) || '',
     /* "Apagar tudo": os dados locais já foram apagados pelo chamador; aqui só encerra a sessão. */
     async remove() {
-      try { await FF.Cloud.signOut(); } catch (_) { /* sem rede: a sessão persiste e o gate a retoma */ }
+      await FF.Cloud.signOut(); // encerra só a sessão local: funciona sem internet
       atual = null;
     },
     settingsCard() {

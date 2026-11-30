@@ -36,6 +36,7 @@ export async function iniciar() {
       const fake = {
         estado: () => page.evaluate(() => window.__fake.estado()),
         confirmar: (email, entrar = true) => page.evaluate(([e, i]) => window.__fake.confirmar(e, i), [email, entrar]),
+        iniciarRecuperacao: email => page.evaluate(e => window.__fake.iniciarRecuperacao(e), email),
         ajustar: patch => page.evaluate(p => window.__fake.ajustar(p), patch),
       };
       return { page, context, fake, erros };
