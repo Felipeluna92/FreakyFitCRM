@@ -1,12 +1,10 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { criarUsuario, como, comoAdmin, tornarAdmin, pool } from './helpers.mjs';
+import { criarUsuario, como, comoAdmin, tornarAdmin, pool, email } from './helpers.mjs';
 
-let n = 0;
-const mail = (p = 'u') => `${p}${Date.now()}${n++}@teste.com`;
 const emails = new Map();
 async function novo(p, nome) {
-  const e = mail(p);
+  const e = email(p);
   const id = await criarUsuario(e, nome);
   emails.set(id, e);
   return id;

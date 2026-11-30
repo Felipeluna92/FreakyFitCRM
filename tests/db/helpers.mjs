@@ -45,3 +45,8 @@ export function comoAdmin(fn) {
 export async function tornarAdmin(userId) {
   await pool.query('insert into plataforma_admins (user_id) values ($1) on conflict do nothing', [userId]);
 }
+
+// E-mail único por chamada, seguro para arquivos de teste rodando em paralelo.
+export function email(prefixo = 'u') {
+  return `${prefixo}-${crypto.randomUUID()}@teste.com`;
+}
