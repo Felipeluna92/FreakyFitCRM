@@ -95,6 +95,13 @@ Os papéis da equipe são **[proposta]**.
 exemplo gestor e professor. O gestor vê todos os alunos. O professor vê os alunos pelos
 quais é responsável.
 
+### 5.1.1 Marca **[decidido: opção A]**
+- O app do aluno é sempre **FreakyFit**, com o mesmo nome, ícone e cores para todas as
+  academias.
+- Dentro do app aparece só o **nome** da academia do aluno, como texto. Não há logo nem
+  cor da academia.
+- O painel também usa a marca FreakyFit.
+
 ### 5.2 Entrada das academias **[proposta]**
 Na primeira versão, o dono da plataforma cadastra cada academia por uma página simples de
 administração e combina o pagamento por fora do sistema.
