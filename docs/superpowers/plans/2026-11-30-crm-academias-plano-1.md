@@ -153,7 +153,7 @@ Link de convite: `<origem>/?convite=<codigo>`. O código tem 8 caracteres do alf
 
 ---
 
-### Tarefa 1: Infra de teste do banco + migração base (academias, equipe, admin)
+### Task 1: Infra de teste do banco + migração base (academias, equipe, admin)
 
 **Arquivos:**
 - Criar: `package.json`, `.gitignore` (com `node_modules/`), `tests/db/setup.sh`, `tests/db/supabase-stub.sql`, `tests/db/helpers.mjs`, `tests/db/base.test.mjs`, `supabase/migrations/20261130000100_base.sql`
@@ -242,7 +242,7 @@ test('perfil criado com o nome do cadastro', ...)   // perfis.nome = raw_user_me
 
 ---
 
-### Tarefa 2: Matrículas e convites
+### Task 2: Matrículas e convites
 
 **Arquivos:**
 - Criar: `supabase/migrations/20261130000200_matriculas.sql`, `tests/db/matriculas.test.mjs`
@@ -301,7 +301,7 @@ test('aluno vê o nome da academia em que está matriculado', ...)        // sel
 
 ---
 
-### Tarefa 3: Fichas
+### Task 3: Fichas
 
 **Arquivos:**
 - Criar: `supabase/migrations/20261130000300_fichas.sql`, `tests/db/fichas.test.mjs`
@@ -351,7 +351,7 @@ test('itens que não são array são recusados', ...)
 
 ---
 
-### Tarefa 4: Treinos e presenças
+### Task 4: Treinos e presenças
 
 **Arquivos:**
 - Criar: `supabase/migrations/20261130000400_treinos.sql`, `tests/db/treinos.test.mjs`
@@ -410,7 +410,7 @@ test('listar_alunos traz ultima_presenca', ...)
 
 ---
 
-### Tarefa 5: `FF.Cloud`, configuração e sincronização pura
+### Task 5: `FF.Cloud`, configuração e sincronização pura
 
 **Arquivos:**
 - Criar: `js/config.js`, `js/cloud.js`, `js/sync.js`, `tests/js/load.mjs`, `tests/js/sync.test.mjs`
@@ -460,7 +460,7 @@ test('enviar marca cada treino logo após o sucesso e para no primeiro erro', as
 
 ---
 
-### Tarefa 6: Login do aluno com Supabase, convite e troca de usuário
+### Task 6: Login do aluno com Supabase, convite e troca de usuário
 
 **Arquivos:**
 - Reescrever: `js/auth.js`. A API pública `FF.Auth` continua a mesma: `init`, `gate(cb)`, `lock`, `isLocked`, `name`, `remove` e `settingsCard`.
@@ -526,7 +526,7 @@ test('sair com treino não enviado pede confirmação', ...) // diálogo "1 trei
 
 ---
 
-### Tarefa 7: Aluno treina com a ficha da academia, e o treino sobe
+### Task 7: Aluno treina com a ficha da academia, e o treino sobe
 
 **Arquivos:**
 - Criar: `js/matricula.js`, `tests/e2e/aluno-treino.test.mjs`
@@ -584,7 +584,7 @@ test('celular novo: histórico do servidor aparece no Histórico', ...)
 
 ---
 
-### Tarefa 8: Painel — acesso, academia e equipe
+### Task 8: Painel — acesso, academia e equipe
 
 **Arquivos:**
 - Criar: `painel/index.html`, `painel/painel.css`, `painel/js/painel.js`, `painel/js/equipe.js`, `tests/e2e/painel.test.mjs`
@@ -621,7 +621,7 @@ test('erro do servidor aparece em toast em português', ...)          // "Nenhum
 
 ---
 
-### Tarefa 9: Painel — alunos, convite, página do aluno e fichas
+### Task 9: Painel — alunos, convite, página do aluno e fichas
 
 **Arquivos:**
 - Criar: `painel/js/alunos.js`, `painel/js/fichas.js`
@@ -670,7 +670,7 @@ test('recepção não vê botões de editar ficha', ...)
 
 ---
 
-### Tarefa 10: Administração da plataforma
+### Task 10: Administração da plataforma
 
 **Arquivos:**
 - Criar: `admin/index.html`, `admin/js/admin.js`, `tests/e2e/admin.test.mjs`
@@ -696,7 +696,7 @@ test('e-mail sem conta mostra a orientação "Peça para o gestor criar a conta 
 
 ---
 
-### Tarefa 11: Supabase de verdade, teste de ponta a ponta e publicação
+### Task 11: Supabase de verdade, teste de ponta a ponta e publicação
 
 Esta tarefa cria recursos pagos ou externos. **Cada passo marcado com ⚠ precisa de aprovação explícita do usuário antes.**
 
