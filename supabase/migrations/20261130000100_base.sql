@@ -30,12 +30,12 @@ alter table membros_equipe enable row level security;
 
 -- Auxiliares (security definer evita recursão de RLS)
 create function eh_admin() returns boolean
-language sql stable security definer set search_path = public as $$
+language sql stable security definer set search_path = public, pg_temp as $$
   select exists (select 1 from plataforma_admins where user_id = auth.uid())
 $$;
 
 create function tem_papel(p_academia uuid, p_papeis text[]) returns boolean
-language sql stable security definer set search_path = public as $$
+language sql stable security definer set search_path = public, pg_temp as $$
   select exists (
     select 1 from membros_equipe
     where academia_id = p_academia and user_id = auth.uid() and papel = any(p_papeis)
@@ -58,7 +58,7 @@ create policy plataforma_admins_select on plataforma_admins for select
 
 -- Perfil automático no cadastro
 create function criar_perfil() returns trigger
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, pg_temp as $$
 begin
   insert into perfis (user_id, nome)
   values (new.id, new.raw_user_meta_data->>'nome')
@@ -71,10 +71,16 @@ create trigger auth_users_criar_perfil after insert on auth.users
 
 -- Proteção do último gestor
 create function proteger_ultimo_gestor() returns trigger
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, pg_temp as $$
 begin
+  if old.papel = 'gestor' then
+    -- serializa remoções concorrentes; se a academia já foi apagada (cascata), não há o que proteger
+    perform 1 from academias where id = old.academia_id for update;
+    if not found then
+      return old;
+    end if;
+  end if;
   if old.papel = 'gestor'
-     and exists (select 1 from academias where id = old.academia_id)
      and not exists (
        select 1 from membros_equipe
        where academia_id = old.academia_id and papel = 'gestor' and user_id <> old.user_id
@@ -89,13 +95,16 @@ create trigger membros_equipe_ultimo_gestor before delete on membros_equipe
 
 -- RPCs
 create function criar_academia(p_nome text, p_email_gestor text) returns uuid
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   v_user uuid;
   v_id uuid;
 begin
   if not eh_admin() then
     raise exception 'Apenas o administrador da plataforma pode criar academias';
+  end if;
+  if p_nome is null or length(trim(p_nome)) = 0 then
+    raise exception 'Informe o nome da academia';
   end if;
   select id into v_user from auth.users where lower(email) = lower(trim(p_email_gestor));
   if v_user is null then
@@ -107,15 +116,18 @@ begin
 end $$;
 
 create function adicionar_membro(p_academia uuid, p_email text, p_papel text) returns void
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, pg_temp as $$
 declare
   v_user uuid;
 begin
   if not (eh_admin() or tem_papel(p_academia, '{gestor}')) then
     raise exception 'Apenas o gestor da academia pode alterar a equipe';
   end if;
-  if p_papel not in ('gestor', 'recepcao', 'professor') then
+  if p_papel is null or p_papel not in ('gestor', 'recepcao', 'professor') then
     raise exception 'Papel inválido';
+  end if;
+  if not exists (select 1 from academias where id = p_academia) then
+    raise exception 'Academia não encontrada';
   end if;
   select id into v_user from auth.users where lower(email) = lower(trim(p_email));
   if v_user is null then
@@ -127,10 +139,13 @@ begin
 end $$;
 
 create function remover_membro(p_academia uuid, p_user uuid, p_papel text) returns void
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, pg_temp as $$
 begin
   if not (eh_admin() or tem_papel(p_academia, '{gestor}')) then
     raise exception 'Apenas o gestor da academia pode alterar a equipe';
+  end if;
+  if p_papel is null or p_papel not in ('gestor', 'recepcao', 'professor') then
+    raise exception 'Papel inválido';
   end if;
   delete from membros_equipe
   where academia_id = p_academia and user_id = p_user and papel = p_papel;
@@ -138,7 +153,7 @@ end $$;
 
 create function listar_equipe(p_academia uuid)
 returns table (user_id uuid, nome text, email text, papeis text[])
-language plpgsql stable security definer set search_path = public as $$
+language plpgsql stable security definer set search_path = public, pg_temp as $$
 begin
   if not (eh_admin() or tem_papel(p_academia, '{gestor,recepcao,professor}')) then
     raise exception 'Você não pertence a esta academia';
@@ -155,7 +170,7 @@ end $$;
 
 create function minhas_academias()
 returns table (id uuid, nome text, papeis text[])
-language sql stable security definer set search_path = public as $$
+language sql stable security definer set search_path = public, pg_temp as $$
   select a.id, a.nome, array_agg(m.papel order by m.papel)
   from membros_equipe m
   join academias a on a.id = m.academia_id
@@ -163,3 +178,15 @@ language sql stable security definer set search_path = public as $$
   group by a.id, a.nome
   order by a.nome
 $$;
+
+-- Permissões de execução (como no Supabase hospedado: anon não executa nada daqui)
+revoke execute on function eh_admin(), tem_papel(uuid, text[]),
+  criar_academia(text, text), adicionar_membro(uuid, text, text),
+  remover_membro(uuid, uuid, text), listar_equipe(uuid), minhas_academias()
+  from public, anon;
+grant execute on function eh_admin(), tem_papel(uuid, text[]),
+  criar_academia(text, text), adicionar_membro(uuid, text, text),
+  remover_membro(uuid, uuid, text), listar_equipe(uuid), minhas_academias()
+  to authenticated;
+revoke execute on function criar_perfil(), proteger_ultimo_gestor()
+  from public, anon, authenticated;
