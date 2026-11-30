@@ -1,3 +1,9 @@
 .claude
 .vercel
 *.log
+tests
+supabase
+docs
+node_modules
+package.json
+package-lock.json
