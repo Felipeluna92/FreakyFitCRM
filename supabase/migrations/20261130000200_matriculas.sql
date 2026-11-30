@@ -55,7 +55,7 @@ language sql stable security definer set search_path = public, pg_temp as $$
     select 1 from matriculas m
     where m.id = p_matricula
       and (tem_papel(m.academia_id, '{gestor,recepcao}')
-           or m.professor_id = auth.uid()
+           or (m.professor_id = auth.uid() and tem_papel(m.academia_id, '{professor}'))
            or m.aluno_id = auth.uid())
   )
 $$;

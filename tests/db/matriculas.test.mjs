@@ -5,7 +5,7 @@ import { criarUsuario, como, comoAdmin, tornarAdmin, pool } from './helpers.mjs'
 let n = 0;
 const emails = new Map();
 async function novo(p, nome) {
-  const e = `${p}${Date.now()}${n++}@teste.com`;
+  const e = `${p}${Date.now()}${n++}${Math.random().toString(36).slice(2, 8)}@teste.com`;
   const id = await criarUsuario(e, nome);
   emails.set(id, e);
   return id;
@@ -201,4 +201,18 @@ test('gerar_codigo usa só o alfabeto do contrato', async () => {
   const r = await pool.query('select gerar_codigo() c from generate_series(1,200)');
   for (const { c } of r.rows) assert.match(c, /^[A-HJ-KM-NP-Z2-9]{8}$/);
   assert.ok(new Set(r.rows.map(x => x.c)).size > 190);
+});
+
+test('professor removido da equipe perde acesso às matrículas', async () => {
+  const { recep, gestor, prof, ac } = await cenario();
+  const m = await criar(recep, ac, 'Ana', prof);
+  const sel = () => como(prof, c => c.query('select id from matriculas')).then(r => r.rows);
+  const lst = () => como(prof, c => c.query('select * from listar_alunos($1)', [ac])).then(r => r.rows);
+  assert.equal((await sel()).length, 1);
+  assert.equal((await lst()).length, 1);
+  await como(gestor, c => c.query('select remover_membro($1,$2,$3)', [ac, prof, 'professor']));
+  assert.equal((await sel()).length, 0);
+  assert.equal((await lst()).length, 0);
+  const v = await como(prof, c => c.query('select ve_matricula($1) v', [m.matricula_id]));
+  assert.equal(v.rows[0].v, false);
 });
