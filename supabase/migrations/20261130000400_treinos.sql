@@ -1,9 +1,9 @@
 -- Treinos e presenças, carimbados pelo servidor com a academia da matrícula vigente.
 
 create table treinos (
-  aluno_id uuid not null default auth.uid(),
+  aluno_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   id text not null,
-  academia_id uuid references academias(id) on delete cascade,
+  academia_id uuid references academias(id) on delete set null,
   iniciado_em timestamptz not null,
   terminado_em timestamptz,
   dados jsonb not null,
@@ -14,7 +14,7 @@ create index treinos_academia on treinos (academia_id, iniciado_em);
 alter table treinos enable row level security;
 
 create table presencas (
-  aluno_id uuid not null,
+  aluno_id uuid not null references auth.users(id) on delete cascade,
   academia_id uuid not null references academias(id) on delete cascade,
   dia date not null,
   origem text not null check (origem in ('treino', 'qr')),
@@ -46,6 +46,9 @@ create function treinos_carimbar() returns trigger
 language plpgsql security definer set search_path = public, pg_temp as $$
 begin
   new.aluno_id := auth.uid();
+  if new.iniciado_em > now() + interval '1 day' then
+    raise exception 'Data do treino inválida.';
+  end if;
   select m.academia_id into new.academia_id
   from matriculas m
   where m.aluno_id = new.aluno_id
@@ -53,6 +56,16 @@ begin
     and (m.fim is null or m.fim >= new.iniciado_em)
   order by m.inicio desc
   limit 1;
+  if new.academia_id is null then
+    -- Relógio do celular atrasado em relação ao servidor: aceita matrícula iniciada até 24h depois.
+    select m.academia_id into new.academia_id
+    from matriculas m
+    where m.aluno_id = new.aluno_id
+      and m.inicio > new.iniciado_em
+      and m.inicio <= new.iniciado_em + interval '24 hours'
+    order by m.inicio desc
+    limit 1;
+  end if;
   return new;
 end $$;
 

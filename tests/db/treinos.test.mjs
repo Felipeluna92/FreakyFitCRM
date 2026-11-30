@@ -29,6 +29,8 @@ async function alunoEm(cen, nome = 'Ana', professor = null) {
     [cen.ac, nome, null, professor]))).rows[0];
   const aluno = await novo('al');
   await como(aluno, c => c.query('select * from aceitar_convite($1)', [m.convite_codigo]));
+  // inicio no passado (hora do banco): os testes não dependem do relógio do JS.
+  await comoAdmin(c => c.query("update matriculas set inicio = now() - interval '10 days' where id = $1", [m.matricula_id]));
   return { aluno, matricula: m.matricula_id };
 }
 
@@ -36,10 +38,20 @@ const SQL = `insert into treinos (aluno_id, id, iniciado_em, terminado_em, dados
   values ($1, $2, $3, $3, '{}') on conflict (aluno_id, id) do nothing`;
 const enviar = (aluno, id, iniciado, aluno_id = aluno) =>
   como(aluno, c => c.query(SQL, [aluno_id, id, iniciado]));
-// 1s à frente: o relógio do JS tem precisão de ms e a matrícula nasce com now() do banco.
-const agora = () => new Date(Date.now() + 1000).toISOString();
+const agora = () => new Date().toISOString();
 const treinoDe = (aluno, id) =>
   como(aluno, c => c.query('select * from treinos where id = $1', [id])).then(r => r.rows[0]);
+
+// Move o aluno para outra academia: encerra a matrícula atual (ontem) e aceita novo convite (inicio 12h atrás).
+async function trocarPara(aluno, matriculaAntiga, cen2) {
+  await comoAdmin(c => c.query(
+    "update matriculas set ativa = false, fim = now() - interval '1 day', inicio = now() - interval '60 days' where id = $1",
+    [matriculaAntiga]));
+  const m2 = (await como(cen2.recep, c => c.query('select * from criar_matricula($1,$2,$3,$4)', [cen2.ac, 'Ana', null, null]))).rows[0];
+  await como(aluno, c => c.query('select * from aceitar_convite($1)', [m2.convite_codigo]));
+  await comoAdmin(c => c.query("update matriculas set inicio = now() - interval '12 hours' where id = $1", [m2.matricula_id]));
+  return m2.matricula_id;
+}
 
 test('treino recebe academia_id da matrícula vigente no início', async () => {
   const cen = await cenario();
@@ -51,12 +63,39 @@ test('treino recebe academia_id da matrícula vigente no início', async () => {
 test('treino iniciado antes da desativação e enviado depois é aceito com a academia antiga', async () => {
   const cen = await cenario();
   const { aluno, matricula } = await alunoEm(cen);
-  const inicio = new Date(Date.now() + 1000).toISOString();
+  const iniciado = (await comoAdmin(c => c.query("select (now() - interval '1 hour') t"))).rows[0].t.toISOString();
   await como(cen.recep, c => c.query('select desativar_matricula($1)', [matricula]));
-  // fim = now() é anterior a "inicio" acima; usa um início já dentro da janela
-  await comoAdmin(c => c.query("update matriculas set fim = now() + interval '1 hour' where id = $1", [matricula]));
-  await enviar(aluno, 't1', inicio);
+  await enviar(aluno, 't1', iniciado);
   assert.equal((await treinoDe(aluno, 't1')).academia_id, cen.ac);
+  const p = await como(aluno, c => c.query('select academia_id from presencas'));
+  assert.deepEqual(p.rows, [{ academia_id: cen.ac }]);
+});
+
+test('relógio do celular atrasado: treino até 24h antes do início da matrícula recebe a academia e a presença', async () => {
+  const cen = await cenario();
+  const { aluno, matricula } = await alunoEm(cen);
+  await comoAdmin(c => c.query("update matriculas set inicio = now() where id = $1", [matricula]));
+  const antes = (await comoAdmin(c => c.query("select (now() - interval '5 minutes') t"))).rows[0].t.toISOString();
+  await enviar(aluno, 't1', antes);
+  assert.equal((await treinoDe(aluno, 't1')).academia_id, cen.ac);
+  assert.equal((await como(aluno, c => c.query('select 1 from presencas'))).rowCount, 1);
+});
+
+test('treino 2 dias antes do início da matrícula fica sem academia', async () => {
+  const cen = await cenario();
+  const { aluno, matricula } = await alunoEm(cen);
+  await comoAdmin(c => c.query("update matriculas set inicio = now() where id = $1", [matricula]));
+  const antes = (await comoAdmin(c => c.query("select (now() - interval '2 days') t"))).rows[0].t.toISOString();
+  await enviar(aluno, 't1', antes);
+  assert.equal((await treinoDe(aluno, 't1')).academia_id, null);
+  assert.equal((await como(aluno, c => c.query('select 1 from presencas'))).rowCount, 0);
+});
+
+test('data do treino mais de 1 dia no futuro é rejeitada', async () => {
+  const cen = await cenario();
+  const { aluno } = await alunoEm(cen);
+  const futuro = new Date(Date.now() + 2 * 86400000).toISOString();
+  await assert.rejects(enviar(aluno, 't1', futuro), /Data do treino inválida\./);
 });
 
 test('treino sem matrícula vigente é guardado com academia_id null e não gera presença', async () => {
@@ -82,9 +121,7 @@ test('treino iniciado depois do fim da matrícula não recebe a academia', async
 test('com várias matrículas vale a de início mais recente que cobre o treino', async () => {
   const cen1 = await cenario('A1'), cen2 = await cenario('A2');
   const { aluno, matricula } = await alunoEm(cen1);
-  await comoAdmin(c => c.query("update matriculas set ativa = false, fim = now() - interval '1 day', inicio = now() - interval '60 days' where id = $1", [matricula]));
-  const m2 = (await como(cen2.recep, c => c.query('select * from criar_matricula($1,$2,$3,$4)', [cen2.ac, 'Ana', null, null]))).rows[0];
-  await como(aluno, c => c.query('select * from aceitar_convite($1)', [m2.convite_codigo]));
+  await trocarPara(aluno, matricula, cen2);
   await enviar(aluno, 'novo', agora());
   await enviar(aluno, 'velho', new Date(Date.now() - 30 * 86400000).toISOString());
   assert.equal((await treinoDe(aluno, 'novo')).academia_id, cen2.ac);
@@ -133,9 +170,9 @@ test('dia da presença usa America/Sao_Paulo', async () => {
   const cen = await cenario();
   const { aluno } = await alunoEm(cen);
   await comoAdmin(c => c.query("update matriculas set inicio = '2020-01-01' where aluno_id = $1", [aluno]));
-  await enviar(aluno, 't1', '2026-12-01T01:30:00Z');
+  await enviar(aluno, 't1', '2026-01-01T01:30:00Z');
   const r = await como(aluno, c => c.query("select to_char(dia, 'YYYY-MM-DD') dia from presencas"));
-  assert.deepEqual(r.rows, [{ dia: '2026-11-30' }]);
+  assert.deepEqual(r.rows, [{ dia: '2025-12-31' }]);
 });
 
 test('aluno não insere presença diretamente', async () => {
@@ -181,10 +218,8 @@ test('aluno vê todos os próprios treinos, de todas as academias, e não os de 
   const cen1 = await cenario('A1'), cen2 = await cenario('A2');
   const { aluno, matricula } = await alunoEm(cen1);
   const { aluno: outro } = await alunoEm(cen1, 'Beto');
-  await enviar(aluno, 'a', agora());
-  await comoAdmin(c => c.query("update matriculas set ativa = false, fim = now() - interval '1 day', inicio = now() - interval '60 days' where id = $1", [matricula]));
-  const m2 = (await como(cen2.recep, c => c.query('select * from criar_matricula($1,$2,$3,$4)', [cen2.ac, 'Ana', null, null]))).rows[0];
-  await como(aluno, c => c.query('select * from aceitar_convite($1)', [m2.convite_codigo]));
+  await enviar(aluno, 'a', new Date(Date.now() - 5 * 86400000).toISOString());
+  await trocarPara(aluno, matricula, cen2);
   await enviar(aluno, 'b', agora());
   await enviar(aluno, 'c', '2000-01-01T00:00:00Z'); // academia_id null
   await enviar(outro, 'd', agora());
@@ -207,9 +242,22 @@ test('listar_alunos traz ultima_presenca', async () => {
   const { aluno } = await alunoEm(cen, 'Ana');
   await alunoEm(cen, 'Zeca');
   await comoAdmin(c => c.query("update matriculas set inicio = '2020-01-01' where aluno_id = $1", [aluno]));
-  await enviar(aluno, 't1', '2026-11-20T15:00:00Z');
-  await enviar(aluno, 't2', '2026-11-25T15:00:00Z');
+  await enviar(aluno, 't1', '2025-11-20T15:00:00Z');
+  await enviar(aluno, 't2', '2025-11-25T15:00:00Z');
   const r = await como(cen.recep, c => c.query(
     "select nome, to_char(ultima_presenca, 'YYYY-MM-DD') up from listar_alunos($1)", [cen.ac]));
-  assert.deepEqual(r.rows, [{ nome: 'Ana', up: '2026-11-25' }, { nome: 'Zeca', up: null }]);
+  assert.deepEqual(r.rows, [{ nome: 'Ana', up: '2025-11-25' }, { nome: 'Zeca', up: null }]);
+});
+
+test('aluno em duas academias: cada gestor vê só o treino carimbado com a sua', async () => {
+  const cenA = await cenario('A'), cenB = await cenario('B');
+  const { aluno, matricula } = await alunoEm(cenA);
+  await enviar(aluno, 'tA', new Date(Date.now() - 5 * 86400000).toISOString());
+  await trocarPara(aluno, matricula, cenB);
+  await enviar(aluno, 'tB', agora());
+  const ids = async (u) => (await como(u, c => c.query('select id from treinos order by id'))).rows.map(r => r.id);
+  assert.deepEqual(await ids(cenA.gestor), ['tA']);
+  assert.deepEqual(await ids(cenB.gestor), ['tB']);
+  assert.equal((await treinoDe(aluno, 'tA')).academia_id, cenA.ac);
+  assert.equal((await treinoDe(aluno, 'tB')).academia_id, cenB.ac);
 });
