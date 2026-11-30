@@ -115,7 +115,7 @@ test('o mesmo usuário mantém os próprios dados', async () => {
 
 test('sair com treino não enviado pede confirmação', async () => {
   const local = { onboarded: true, ownerId: A, sessions: [treino('s1', 1e12)], enviados: [] };
-  const estado = { users: [usuario(A, 'ana@exemplo.com')], sessao: A };
+  const estado = { users: [usuario(A, 'ana@exemplo.com')], sessao: A, offline: true };
   const { page, context, fake } = await h.abrir({ estado, armazenamento: { 'freakyfit.v1': local }, url: '/#/ajustes' });
   try {
     const card = page.locator('article', { hasText: 'Conta' }).filter({ hasText: 'ana@exemplo.com' });

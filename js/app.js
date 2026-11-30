@@ -142,7 +142,17 @@
     }
     if (!S.d.onboarded) { if (!UI.$('.onboard')) FF.Onboarding.open(); }
     else if (S.d.active) FF.Session.pill();
+    sincronizar(true);
   }
+
+  /* Matrícula e envio de treinos: sempre ao entrar; online/volta ao app no máximo a cada 60 s. */
+  function sincronizar(sempre) {
+    if (!entered) return;
+    (sempre ? FF.Matricula.atualizar() : FF.Matricula.atualizarSePreciso()).catch(() => {});
+    FF.Sync.enviar().catch(() => {});
+  }
+  window.addEventListener('online', () => sincronizar(false));
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sincronizar(false); });
 
   /* Inicialização */
   async function boot() {

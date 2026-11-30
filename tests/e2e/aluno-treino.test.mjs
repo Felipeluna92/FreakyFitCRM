@@ -1,0 +1,136 @@
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { iniciar } from './harness.mjs';
+
+let h;
+before(async () => { h = await iniciar(); });
+after(async () => { await h.fechar(); });
+
+const A = '11111111-1111-4111-8111-111111111111';
+const ACADEMIA = '44444444-4444-4444-8444-444444444444';
+const usuario = { id: A, email: 'ana@exemplo.com', senha: 'senha-forte-1', nome: 'Ana', confirmado: true };
+const academia = { id: ACADEMIA, nome: 'Força Total', criadaEm: '2026-01-01T00:00:00Z' };
+const mat = (extra = {}) => ({ id: 'm1', academiaId: ACADEMIA, nome: 'Ana', telefone: null, professorId: null, alunoId: A, ativa: true, conviteCodigo: 'ABCD2345', criadaEm: 1, inicio: 1, fim: null, ...extra });
+const ficha = { id: 'f1', matriculaId: 'm1', nome: 'Treino A', foco: 'Peito', ordem: 1, itens: [{ exerciseId: 'supino-reto', sets: 3, repMin: 8, repMax: 12, rest: 90 }] };
+const base = (extra = {}) => ({ users: [usuario], sessao: A, academias: [academia], matriculas: [mat()], fichas: [ficha], ...extra });
+const local = (extra = {}) => ({ onboarded: true, ownerId: A, ...extra });
+const treino = (id, t) => ({ id, routineId: 'f1', name: 'Treino A', focus: 'Peito', startedAt: t, endedAt: t + 3600000, notes: '', exercises: [{ exerciseId: 'supino-reto', sets: [{ w: 60, r: 10, done: true }] }] });
+
+/* Faz um treino completo direto pelo app: inicia, marca todas as séries e conclui. */
+async function treinar(page) {
+  await page.evaluate(async () => {
+    window.FF.Session.start('f1');
+    const a = window.FF.S.d.active;
+    a.exercises.forEach(e => e.sets.forEach(s => { s.w = 60; s.r = 10; s.done = true; }));
+    await window.FF.Session.finish();
+  });
+}
+
+test('matriculado vê as fichas da academia, sem botões de criar/editar/excluir', async () => {
+  const { page, context, erros } = await h.abrir({ estado: base(), armazenamento: { 'freakyfit.v1': local() }, url: '/#/treinar' });
+  try {
+    await page.getByRole('heading', { name: 'Treino A' }).waitFor();
+    assert.match(await page.locator('.page-head').innerText(), /força total/i);
+    assert.equal(await page.locator('[data-act=rt-new], [data-act=rt-edit], [data-act=rt-del]').count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Treino livre' }).count(), 1);
+    assert.equal(await page.locator('[data-hold]').count(), 1);
+    assert.deepEqual(erros, []);
+  } finally { await context.close(); }
+});
+
+test('sem ficha: "Sua ficha está sendo preparada" e treino livre disponível', async () => {
+  const { page, context } = await h.abrir({ estado: base({ fichas: [] }), armazenamento: { 'freakyfit.v1': local() }, url: '/#/treinar' });
+  try {
+    await page.getByText('Sua ficha está sendo preparada').first().waitFor();
+    await page.getByRole('button', { name: 'Treino livre' }).click();
+    await page.waitForSelector('.session');
+    assert.equal(await page.evaluate(() => window.FF.S.d.active.name), 'Treino livre');
+  } finally { await context.close(); }
+});
+
+test('treino concluído é enviado e vira presença no fake', async () => {
+  const { page, context, fake } = await h.abrir({ estado: base(), armazenamento: { 'freakyfit.v1': local() }, url: '/#/treinar' });
+  try {
+    await page.getByRole('heading', { name: 'Treino A' }).waitFor();
+    await treinar(page);
+    await page.waitForFunction(() => window.FF.S.d.enviados.length === 1);
+    const e = await fake.estado();
+    assert.equal(e.treinos.length, 1);
+    assert.equal(e.treinos[0].academiaId, ACADEMIA);
+    assert.equal(e.presencas.length, 1);
+  } finally { await context.close(); }
+});
+
+test('treino terminado offline é enviado ao reabrir online', async () => {
+  const { page, context, fake } = await h.abrir({ estado: base(), armazenamento: { 'freakyfit.v1': local() }, url: '/#/treinar' });
+  try {
+    await page.getByRole('heading', { name: 'Treino A' }).waitFor();
+    await fake.ajustar({ offline: true });
+    await treinar(page);
+    const id = await page.evaluate(() => window.FF.S.d.sessions[0].id);
+    assert.deepEqual(await page.evaluate(() => window.FF.S.d.enviados), []);
+    assert.equal((await fake.estado()).treinos.length, 0);
+    await fake.ajustar({ offline: false });
+    await page.reload();
+    await page.waitForFunction(i => window.FF.S.d.enviados.includes(i), id);
+    assert.equal((await fake.estado()).treinos.length, 1);
+    assert.equal(await page.evaluate(() => window.FF.S.d.sessions.length), 1);
+  } finally { await context.close(); }
+});
+
+test('matrícula desativada: histórico visível, não consegue iniciar treino, botão "Tenho um convite"', async () => {
+  const estado = base({ matriculas: [mat({ ativa: false, fim: 2 })] });
+  const arm = local({ sessions: [treino('s1', 1e12)], enviados: ['s1'], matricula: { id: 'm1', academiaId: ACADEMIA, academiaNome: 'Força Total', ativa: true }, routines: [{ id: 'f1', name: 'Treino A', focus: 'Peito', items: ficha.itens }] });
+  const { page, context } = await h.abrir({ estado, armazenamento: { 'freakyfit.v1': arm }, url: '/#/treinar' });
+  try {
+    await page.getByText('Você não está matriculado em nenhuma academia').first().waitFor();
+    await page.getByRole('heading', { name: 'Treino A' }).waitFor();
+    assert.equal(await page.locator('[data-hold]').count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Treino livre' }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Tenho um convite' }).count(), 1);
+    await page.evaluate(() => window.FF.Session.start('f1'));
+    await page.getByText('Você precisa estar matriculado numa academia para treinar.').waitFor();
+    assert.equal(await page.evaluate(() => window.FF.S.d.active), null);
+    await page.goto('/#/historico');
+    assert.equal(await page.evaluate(() => window.FF.S.d.sessions.length), 1);
+  } finally { await context.close(); }
+});
+
+test('"Tenho um convite" aceita código e libera o treino', async () => {
+  const estado = base({ matriculas: [mat({ alunoId: null })] });
+  const { page, context, fake } = await h.abrir({ estado, armazenamento: { 'freakyfit.v1': local() }, url: '/#/treinar' });
+  try {
+    await page.getByRole('button', { name: 'Tenho um convite' }).first().click();
+    await page.fill('input[name=codigo]', 'zzzz2222');
+    await page.locator('form[data-form=mat-convite] button').click();
+    await page.getByText('Convite inválido ou já usado').waitFor();
+    await page.fill('input[name=codigo]', 'abcd2345');
+    await page.locator('form[data-form=mat-convite] button').click();
+    await page.getByText('Bem-vindo à Força Total!').waitFor();
+    await page.getByRole('heading', { name: 'Treino A' }).waitFor();
+    assert.equal(await page.locator('[data-hold]').count(), 1);
+    assert.equal((await fake.estado()).matriculas[0].alunoId, A);
+    assert.equal(await page.evaluate(() => window.FF.Matricula.podeTreinar()), true);
+  } finally { await context.close(); }
+});
+
+test('celular novo: histórico do servidor aparece no Histórico', async () => {
+  const d = 86400000, t = Date.now() - 3 * d;
+  const estado = base({ treinos: [{ id: 'r1', alunoId: A, academiaId: ACADEMIA, matriculaId: 'm1', sessao: treino('r1', t) }] });
+  const { page, context } = await h.abrir({ estado, armazenamento: { 'freakyfit.v1': local() }, url: '/#/historico' });
+  try {
+    await page.waitForFunction(() => window.FF.S.d.sessions.length === 1);
+    assert.deepEqual(await page.evaluate(() => window.FF.S.d.enviados), ['r1']);
+    await page.getByText('Treino A').first().waitFor();
+  } finally { await context.close(); }
+});
+
+test('sem rede ao abrir: mantém matrícula e fichas do cache e não lança erro', async () => {
+  const arm = local({ matricula: { id: 'm1', academiaId: ACADEMIA, academiaNome: 'Força Total', ativa: true }, routines: [{ id: 'f1', name: 'Treino A', focus: 'Peito', items: ficha.itens }] });
+  const { page, context, erros } = await h.abrir({ estado: base({ offline: true }), armazenamento: { 'freakyfit.v1': arm }, url: '/#/treinar' });
+  try {
+    await page.getByRole('heading', { name: 'Treino A' }).waitFor();
+    assert.equal(await page.locator('[data-hold]').count(), 1);
+    assert.deepEqual(erros, []);
+  } finally { await context.close(); }
+});

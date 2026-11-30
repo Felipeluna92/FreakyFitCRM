@@ -19,6 +19,7 @@
   const seg = (act, value, opts) => `<div class="seg" role="group">${opts.map(([v, l]) => `<button data-act="${act}" data-v="${v}" class="${v === value ? 'on' : ''}" aria-pressed="${v === value}">${l}</button>`).join('')}</div>`;
   const startBtn = (id, cls = 'btn-lg') => (S.d.active
     ? `<button class="btn btn-primary ${cls}" data-act="s-open">${I('play')} Voltar ao treino</button>`
+    : !FF.Matricula.podeTreinar() ? ''
     : `<button class="btn btn-primary hold-btn ${cls}" data-hold data-id="${esc(id || '')}" aria-label="Segure para iniciar o treino"><span class="hold-fill"></span><span class="hold-label">${I('play')} Segure para iniciar</span></button>`);
   const demoBanner = () => (S.d.demo ? `<div class="banner reveal"><span>Você está vendo <b>dados de exemplo</b>. Explore à vontade.</span><button class="btn btn-primary" data-act="demo-exit">Começar com os meus dados</button></div>` : '');
 
@@ -70,7 +71,9 @@
           ${next ? `<p class="muted">${esc(next.focus)}</p>
           <div class="hero-meta"><span>${I('dumbbell')}${U.plural(next.items.length, 'exercício', 'exercícios')}</span><span>${I('list')}${U.plural(next.items.reduce((t, i) => t + i.sets, 0), 'série', 'séries')}</span><span>${I('clock')}cerca de ${U.duration(estimate * 60000)}</span></div>
           <div class="row wrap">${startBtn(next.id)}<a class="btn btn-lg btn-ghost" href="#/treinar">Ver fichas</a></div>`
-          : `<p class="muted" style="margin:10px 0 18px">Crie sua primeira ficha para liberar a progressão automática.</p><button class="btn btn-primary btn-lg" data-act="rt-new">${I('plus')} Criar ficha</button>`}
+          : FF.Matricula.podeTreinar()
+            ? `<p class="muted" style="margin:10px 0 18px">Sua ficha está sendo preparada. Enquanto isso, faça um treino livre.</p><button class="btn btn-primary btn-lg" data-act="s-start">${I('bolt')} Treino livre</button>`
+            : `<p class="muted" style="margin:10px 0 18px">Você não está matriculado em nenhuma academia.</p><button class="btn btn-primary btn-lg" data-act="mat-convite">Tenho um convite</button>`}
         </div>
         <div class="hero-lift">
           <canvas class="bar3d" data-kg="${heroLift ? heroLift.w : S.d.settings.bar}" role="img" aria-label="Barra 3D com ${U.num(heroLift ? heroLift.w : S.d.settings.bar, 2)} quilos. Arraste para girar."></canvas>
@@ -122,18 +125,21 @@
   V.train = () => {
     const rs = S.d.routines, next = S.nextRoutine();
     const letter = r => { const parts = r.name.trim().split(/\s+/); const l = parts[parts.length - 1]; return esc(l.length <= 2 ? l.toUpperCase() : r.name.trim()[0].toUpperCase()); };
+    const pode = FF.Matricula.podeTreinar();
+    const semMatricula = `<div class="card reveal">${empty('dumbbell', 'Você não está matriculado em nenhuma academia', 'Peça o convite à sua academia para receber sua ficha e treinar.', `<button class="btn btn-primary" data-act="mat-convite">Tenho um convite</button>`)}</div>`;
+    const vazio = `<div class="card reveal">${empty('dumbbell', 'Sua ficha está sendo preparada', 'Quando sua academia montar a ficha, ela aparece aqui.', `<button class="btn btn-primary" data-act="s-start">${I('bolt')} Treino livre</button>`)}</div>`;
     return `<div class="page">
-      ${head('Treinar', 'Suas fichas', 'Escolha uma ficha ou comece um treino livre.', `<div class="row wrap"><button class="btn" data-act="s-start">${I('bolt')} Treino livre</button><button class="btn btn-primary" data-act="rt-new">${I('plus')} Nova ficha</button></div>`)}
+      ${head(pode ? FF.Matricula.academiaNome() || 'Treinar' : 'Treinar', 'Suas fichas', pode ? 'Escolha a ficha da sua academia ou comece um treino livre.' : 'Você precisa estar matriculado para treinar.', pode && rs.length ? `<div class="row wrap"><button class="btn" data-act="s-start">${I('bolt')} Treino livre</button></div>` : '')}
+      ${pode ? '' : semMatricula}
       ${S.d.active ? `<div class="banner reveal"><span>Treino em andamento: <b>${esc(S.d.active.name)}</b></span><button class="btn btn-primary" data-act="s-open">Voltar ao treino</button></div>` : ''}
       ${rs.length ? `<section class="grid g-3">${rs.map(r => `<article class="card routine-card reveal">
         <div class="row between" style="align-items:flex-start"><span class="routine-letter">${letter(r)}</span>
           <span class="row" style="gap:0">${next && next.id === r.id ? '<span class="badge" style="margin-right:6px">Próximo</span>' : ''}
-          <button class="icon-btn" data-act="rt-edit" data-id="${esc(r.id)}" aria-label="Editar ${esc(r.name)}">${I('edit')}</button>
-          <button class="icon-btn danger" data-act="rt-del" data-id="${esc(r.id)}" aria-label="Excluir ${esc(r.name)}">${I('trash')}</button></span></div>
+          </span></div>
         <div><h2 class="section-title">${esc(r.name)}</h2><span class="small dim">${esc(r.focus || 'Sem foco definido')}</span></div>
         <ul class="routine-ex">${r.items.slice(0, 4).map(i => `<li>${i.sets}× ${esc(S.ex(i.exerciseId).name)}</li>`).join('')}${r.items.length > 4 ? `<li class="dim">+ ${r.items.length - 4} exercícios</li>` : ''}</ul>
         ${startBtn(r.id, 'btn-block')}
-      </article>`).join('')}</section>` : `<div class="card reveal">${empty('dumbbell', 'Nenhuma ficha criada', 'Monte sua primeira ficha de treino.', `<button class="btn btn-primary" data-act="rt-new">${I('plus')} Criar ficha</button>`)}</div>`}
+      </article>`).join('')}</section>` : pode ? vazio : ''}
       <h2 class="section-title reveal" style="margin:28px 0 12px">Ferramentas</h2>
       <section class="grid g-2">
         <button class="card reveal" data-act="tool-plates" style="text-align:left"><div class="row"><span class="li-ico">${I('plate')}</span><span><strong>Calculadora de anilhas</strong><br><span class="small dim">Veja exatamente o que colocar em cada lado da barra</span></span></div></button>
@@ -510,6 +516,13 @@
   }
 
   Object.assign(FF.actions, {
+    'mat-convite': () => UI.modal({
+      title: 'Tenho um convite', width: 420,
+      body: `<form data-form="mat-convite" class="stack"><p class="muted">Digite o código que a sua academia enviou.</p>
+        <label class="field"><span>Código do convite</span><input class="input" name="codigo" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+        <p class="gate-err" role="alert"></p>
+        <button class="btn btn-primary">Entrar na academia</button></form>`,
+    }),
     'rt-new': () => FF.openRoutine(),
     'rt-edit': el => FF.openRoutine(el.dataset.id),
     'rt-del': async el => {
@@ -641,6 +654,21 @@
   FF.changes['prog-ex'] = el => { vs.exId = el.value; FF.render(false, true); };
 
   Object.assign(FF.forms, {
+    async 'mat-convite'(v, form) {
+      const codigo = (v.codigo || '').trim().toUpperCase();
+      const err = form.querySelector('.gate-err'), btn = form.querySelector('button');
+      if (!codigo) { err.textContent = 'Digite o código do convite.'; return; }
+      btn.disabled = true;
+      try {
+        const r = await FF.Cloud.aceitarConvite(codigo);
+        UI.closeModal();
+        UI.toast(`Bem-vindo à ${r.academiaNome}!`);
+        await FF.Matricula.atualizar();
+      } catch (e) {
+        err.textContent = (e && e.message) || 'Algo deu errado. Tente novamente.';
+        btn.disabled = false;
+      }
+    },
     weight(v, form) {
       const w = U.parseNum(v.weight);
       if (!(w >= 25 && w <= 350)) return UI.fail(form.elements.weight, 'Peso entre 25 e 350 kg.');

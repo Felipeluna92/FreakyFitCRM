@@ -156,6 +156,7 @@
   const Session = (FF.Session = {
     start(routineId) {
       if (A()) { Session.open(); UI.toast('Você já tem um treino em andamento.'); return; }
+      if (!FF.Matricula.podeTreinar()) { UI.toast('Você precisa estar matriculado numa academia para treinar.', 'bad'); return; }
       const r = routineId ? S.routine(routineId) : null;
       S.d.active = {
         id: U.uid(), routineId: r ? r.id : null, name: r ? r.name : 'Treino livre', focus: r ? r.focus : '',
@@ -239,6 +240,7 @@
       S.d.sessions.push(session);
       S.d.active = null;
       S.save();
+      FF.Sync.enviar().catch(() => {});
       clearInterval(ticker); ticker = null;
       UI.$('#session-root').innerHTML = '';
       Session.summary(session);
