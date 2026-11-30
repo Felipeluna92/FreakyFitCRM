@@ -14,7 +14,8 @@ const TIPOS = {
 export function subir() {
   const srv = http.createServer((req, res) => {
     const caminho = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-    const arq = path.join(raiz, caminho === '/' ? 'index.html' : caminho);
+    let arq = path.join(raiz, caminho === '/' ? 'index.html' : caminho);
+    if (fs.existsSync(arq) && fs.statSync(arq).isDirectory()) arq = path.join(arq, 'index.html'); // /painel/ → /painel/index.html
     if (!arq.startsWith(raiz + path.sep) || !fs.existsSync(arq) || fs.statSync(arq).isDirectory()) {
       res.writeHead(404); res.end('não encontrado'); return;
     }
