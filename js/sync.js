@@ -21,7 +21,19 @@
 
     /* Envia em ordem. Erro transitório (rede, 5xx): para. Recusa permanente de um treino: registra
        em S.d.recusados e segue. Devolve quantos foram enviados. */
-    async enviar() {
+    enviar() {
+      if (!emVoo) emVoo = enviarTudo().finally(() => { emVoo = null; });
+      return emVoo;
+    },
+  });
+
+  let emVoo = null;
+  async function enviarTudo() {
+    {
+      /* Sem sessão válida o pedido iria como anon: nada é enviado nem marcado. */
+      let u = null;
+      try { u = await FF.Cloud.session(); } catch (_) { /* sem sessão */ }
+      if (!u) return 0;
       const S = FF.S, d = S.d;
       d.enviados = d.enviados || [];
       d.recusados = d.recusados || [];
@@ -38,6 +50,6 @@
         n++;
       }
       return n;
-    },
-  });
+    }
+  }
 })();

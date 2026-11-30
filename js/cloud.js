@@ -10,8 +10,10 @@
 
   const SEM_REDE = 'Sem conexão com a internet.';
   const SEM_PERMISSAO = 'Você não tem permissão para esta ação.';
-  /* SQLSTATE que o servidor devolve ao recusar de vez um registro: raise exception, dados e permissão. */
-  const PERMANENTE = /^(P0001|22...|23...|42501)$/;
+  /* Recusa definitiva de um treino: só raise exception nossa (P0001) e dado inválido (22xxx).
+     Permissão, constraints, rede e 5xx podem passar com nova sessão ou nova matrícula: são transitórios. */
+  const PERMANENTE = /^(P0001|22...)$/;
+  const GENERICO = 'Não foi possível concluir. Tente de novo.';
 
   function traduzir(err) {
     const msg = String((err && err.message) || '');
@@ -30,14 +32,21 @@
     } else if (code === '42501' || /row-level security|permission denied/i.test(msg)) {
       texto = SEM_PERMISSAO; permanente = true;
     } else if (code === '23514') {
+      texto = 'Dados inválidos.';
+    } else if (code === 'P0001') {
+      texto = msg || GENERICO; permanente = true;
+    } else if (/^22...$/.test(code)) {
       texto = 'Dados inválidos.'; permanente = true;
+    } else if (status === 429 || /rate_limit/.test(code)) {
+      texto = 'Muitas tentativas. Aguarde um pouco e tente de novo.';
+    } else if (code === 'weak_password' || /password.*(weak|short|least)|at least \d+ char/i.test(msg)) {
+      texto = 'Senha fraca. Use ao menos 8 caracteres.';
     } else {
-      texto = msg || 'Não foi possível concluir. Tente novamente.';
-      permanente = PERMANENTE.test(code);
+      texto = GENERICO;
     }
     const e = new Error(texto);
     e.code = code || undefined;
-    e.permanente = permanente;
+    e.permanente = permanente && PERMANENTE.test(code);
     return e;
   }
 
@@ -53,6 +62,16 @@
     return r ? r.data : null;
   }
   const rpc = (nome, params) => chamar(c => c.rpc(nome, params));
+  /* Lê todas as páginas (.range) até uma página curta: o histórico não é truncado em 1000 linhas. */
+  const PAGINA = 1000;
+  async function todas(montar) {
+    const saida = [];
+    for (let de = 0; ; de += PAGINA) {
+      const d = (await chamar(c => montar(c).range(de, de + PAGINA - 1))) || [];
+      saida.push(...d);
+      if (d.length < PAGINA) return saida;
+    }
+  }
   const primeira = d => (Array.isArray(d) ? d[0] : d) || null;
 
   const toFicha = r => ({ id: r.id, nome: r.nome, foco: r.foco || '', itens: r.itens || [], ordem: r.ordem || 0 });
@@ -100,7 +119,8 @@
     minhaMatricula,
     async aceitarConvite(codigo) {
       const r = primeira(await rpc('aceitar_convite', { p_codigo: codigo }));
-      return { academiaNome: r && r.academia_nome };
+      if (!r) throw new Error('Convite inválido ou já usado.');
+      return { academiaNome: r.academia_nome };
     },
     async minhasFichas() {
       const m = await minhaMatricula();
@@ -109,17 +129,19 @@
       return (d || []).map(toFicha);
     },
     async enviarTreino(s) {
+      if (!s || !Number.isFinite(new Date(s.startedAt).getTime())) {
+        const e = new Error('Data do treino inválida.'); e.permanente = true; throw e;
+      }
       const row = {
         id: s.id,
         iniciado_em: new Date(s.startedAt).toISOString(),
-        terminado_em: s.endedAt ? new Date(s.endedAt).toISOString() : null,
+        terminado_em: Number.isFinite(new Date(s.endedAt).getTime()) && s.endedAt ? new Date(s.endedAt).toISOString() : null,
         dados: s,
       };
       await chamar(c => c.from('treinos').upsert(row, { onConflict: 'aluno_id,id', ignoreDuplicates: true }));
     },
     async meusTreinos() {
-      const d = await chamar(c => c.from('treinos').select('dados').order('iniciado_em'));
-      return (d || []).map(toSessao);
+      return (await todas(c => c.from('treinos').select('dados').order('iniciado_em'))).map(toSessao);
     },
 
     async minhasAcademias() {
@@ -136,22 +158,21 @@
       const r = primeira(await rpc('criar_matricula', {
         p_academia: academiaId, p_nome: nome, p_telefone: telefone || null, p_professor: professorId || null,
       }));
+      if (!r) throw new Error(GENERICO);
       return { matriculaId: r.matricula_id, conviteCodigo: r.convite_codigo };
     },
     async desativarMatricula(matriculaId) { await rpc('desativar_matricula', { p_matricula: matriculaId }); },
     async treinosDoAluno(matriculaId) {
       const m = await matriculaDe(matriculaId);
       if (!m.aluno_id) return [];
-      const d = await chamar(c => c.from('treinos').select('dados')
-        .eq('aluno_id', m.aluno_id).eq('academia_id', m.academia_id).order('iniciado_em'));
-      return (d || []).map(toSessao);
+      return (await todas(c => c.from('treinos').select('dados')
+        .eq('aluno_id', m.aluno_id).eq('academia_id', m.academia_id).order('iniciado_em'))).map(toSessao);
     },
     async presencasDoAluno(matriculaId) {
       const m = await matriculaDe(matriculaId);
       if (!m.aluno_id) return [];
-      const d = await chamar(c => c.from('presencas').select('dia')
-        .eq('aluno_id', m.aluno_id).eq('academia_id', m.academia_id).order('dia', { ascending: false }));
-      return (d || []).map(r => r.dia);
+      return (await todas(c => c.from('presencas').select('dia')
+        .eq('aluno_id', m.aluno_id).eq('academia_id', m.academia_id).order('dia', { ascending: false }))).map(r => r.dia);
     },
     async fichasDoAluno(matriculaId) {
       const d = await chamar(c => c.from('fichas').select('*').eq('matricula_id', matriculaId).order('ordem'));

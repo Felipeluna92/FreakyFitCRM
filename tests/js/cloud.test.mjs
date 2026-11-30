@@ -101,7 +101,7 @@ test('aluno: enviarTreino faz upsert idempotente sem aluno_id/academia_id', asyn
 test('aluno: meusTreinos devolve dados', async () => {
   const m = montar(() => ok([{ dados: { id: 'a' } }, { dados: { id: 'b' } }]));
   assert.deepEqual(await m.C.meusTreinos(), [{ id: 'a' }, { id: 'b' }]);
-  assert.deepEqual(m.calls[0], { tabela: 'treinos', ops: [['select', 'dados'], ['order', 'iniciado_em']] });
+  assert.deepEqual(m.calls[0], { tabela: 'treinos', ops: [['select', 'dados'], ['order', 'iniciado_em'], ['range', 0, 999]] });
 });
 
 test('equipe: rpcs com nomes e parâmetros das migrations', async () => {
@@ -138,11 +138,11 @@ test('equipe: treinos, presenças e fichas do aluno', async () => {
   let m = montar(rota([{ dados: { id: 't' } }]));
   assert.deepEqual(await m.C.treinosDoAluno('m1'), [{ id: 't' }]);
   assert.deepEqual(m.calls[0], { tabela: 'matriculas', ops: [['select', 'id, aluno_id, academia_id'], ['eq', 'id', 'm1']] });
-  assert.deepEqual(m.calls[1], { tabela: 'treinos', ops: [['select', 'dados'], ['eq', 'aluno_id', 'al'], ['eq', 'academia_id', 'a1'], ['order', 'iniciado_em']] });
+  assert.deepEqual(m.calls[1], { tabela: 'treinos', ops: [['select', 'dados'], ['eq', 'aluno_id', 'al'], ['eq', 'academia_id', 'a1'], ['order', 'iniciado_em'], ['range', 0, 999]] });
 
   m = montar(rota([{ dia: '2026-01-03' }, { dia: '2026-01-02' }]));
   assert.deepEqual(await m.C.presencasDoAluno('m1'), ['2026-01-03', '2026-01-02']);
-  assert.deepEqual(m.calls[1], { tabela: 'presencas', ops: [['select', 'dia'], ['eq', 'aluno_id', 'al'], ['eq', 'academia_id', 'a1'], ['order', 'dia', { ascending: false }]] });
+  assert.deepEqual(m.calls[1], { tabela: 'presencas', ops: [['select', 'dia'], ['eq', 'aluno_id', 'al'], ['eq', 'academia_id', 'a1'], ['order', 'dia', { ascending: false }], ['range', 0, 999]] });
 
   m = montar(o => (o.tabela === 'matriculas' ? ok([{ id: 'm1', aluno_id: null, academia_id: 'a1' }]) : ok([])));
   assert.deepEqual(await m.C.presencasDoAluno('m1'), []);
@@ -190,12 +190,46 @@ test('tradução de erros', async () => {
   await caso({ message: 'User already registered', code: 'user_already_exists' }, 'Já existe uma conta com este e-mail.');
   await caso({ message: 'TypeError: Failed to fetch' }, 'Sem conexão com a internet.');
   await caso({ message: 'x', name: 'AuthRetryableFetchError', status: 0 }, 'Sem conexão com a internet.');
-  await caso({ message: 'new row violates row-level security policy', code: '42501' }, 'Você não tem permissão para esta ação.', true);
-  await caso({ message: 'permission denied for table x' }, 'Você não tem permissão para esta ação.', true);
-  await caso({ message: 'violates check constraint', code: '23514' }, 'Dados inválidos.', true);
+  await caso({ message: 'new row violates row-level security policy', code: '42501' }, 'Você não tem permissão para esta ação.');
+  await caso({ message: 'permission denied for table x' }, 'Você não tem permissão para esta ação.');
+  await caso({ message: 'violates check constraint', code: '23514' }, 'Dados inválidos.');
+  await caso({ message: 'invalid input syntax', code: '22P02' }, 'Dados inválidos.', true);
+  await caso({ message: 'null value in column', code: '23502' }, 'Não foi possível concluir. Tente de novo.');
+  await caso({ message: 'x', status: 429, code: 'over_request_rate_limit' }, 'Muitas tentativas. Aguarde um pouco e tente de novo.');
+  await caso({ message: 'Password should be at least 6 characters', code: 'weak_password' }, 'Senha fraca. Use ao menos 8 caracteres.');
   await caso({ message: 'Convite inválido ou já usado.', code: 'P0001' }, 'Convite inválido ou já usado.', true);
-  await caso({ message: 'bad gateway', status: 502 }, 'bad gateway');
+  await caso({ message: 'bad gateway', status: 502 }, 'Não foi possível concluir. Tente de novo.');
   // exceção lançada (fetch rejeitado) também vira mensagem de rede
   const m = montar(() => { throw new TypeError('Failed to fetch'); });
   await rejeita(m.C.signOut(), 'Sem conexão com a internet.');
+});
+
+test('enviarTreino: startedAt inválido é recusa permanente sem chamar o servidor', async () => {
+  const m = montar();
+  await assert.rejects(m.C.enviarTreino({ id: 'x', startedAt: 'lixo' }), e => {
+    assert.equal(e.message, 'Data do treino inválida.'); assert.equal(e.permanente, true); return true;
+  });
+  assert.equal(m.calls.length, 0);
+});
+
+test('histórico pagina com range até página curta', async () => {
+  const pag = n => Array.from({ length: n }, (_, i) => ({ dados: { id: 'x' + i } }));
+  const pedidos = [];
+  const m = montar(o => {
+    const r = o.ops.find(x => x[0] === 'range'); pedidos.push([r[1], r[2]]);
+    return ok(r[1] === 0 ? pag(1000) : pag(3));
+  });
+  assert.equal((await m.C.meusTreinos()).length, 1003);
+  assert.deepEqual(pedidos, [[0, 999], [1000, 1999]]);
+
+  const mat = { id: 'm1', aluno_id: 'al', academia_id: 'a1' };
+  const m2 = montar(o => (o.tabela === 'matriculas' ? ok([mat]) : ok([{ dia: '2026-01-01' }])));
+  assert.deepEqual(await m2.C.presencasDoAluno('m1'), ['2026-01-01']);
+  assert.deepEqual(m2.calls[1].ops.at(-1), ['range', 0, 999]);
+});
+
+test('rpc vazio vira erro em português', async () => {
+  const m = montar(() => ok([]));
+  await rejeita(m.C.criarAluno('a1', { nome: 'A' }), 'Não foi possível concluir. Tente de novo.');
+  await rejeita(m.C.aceitarConvite('ABCD2345'), 'Convite inválido ou já usado.');
 });

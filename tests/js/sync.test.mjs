@@ -10,8 +10,9 @@ const ids = a => a.map(x => x.id);
 
 function montar(sessions, enviarTreino, extra = {}) {
   const w = carregar(['js/sync.js']);
-  w.FF.S = { d: { sessions, enviados: [], ...extra }, saves: 0, save() { this.saves++; } };
-  w.FF.Cloud = { enviarTreino };
+  const { __semSessao, ...resto } = extra;
+  w.FF.S = { d: { sessions, enviados: [], ...resto }, saves: 0, save() { this.saves++; } };
+  w.FF.Cloud = { enviarTreino, session: async () => (__semSessao ? null : { userId: 'u' }) };
   return w;
 }
 const permanente = msg => Object.assign(new Error(msg), { permanente: true });
@@ -65,4 +66,30 @@ test('enviar: recusa permanente vai para recusados e segue; treino permanece', a
   chamados.length = 0;
   assert.equal(await w.FF.Sync.enviar(), 0);
   assert.deepEqual(chamados, []);
+});
+
+test('enviar sem sessão: não chama o servidor nem marca nada', async () => {
+  const chamados = [];
+  const w = montar([s('a')], async x => { chamados.push(x.id); }, { __semSessao: true });
+  assert.equal(await w.FF.Sync.enviar(), 0);
+  assert.deepEqual(chamados, []);
+  assert.deepEqual(w.FF.S.d.enviados, []);
+  assert.deepEqual(w.FF.S.d.recusados || [], []);
+});
+
+test('enviar: erros não permanentes (42501, 23502, rede) não marcam nada', async () => {
+  for (const msg of ['Você não tem permissão para esta ação.', 'null value', 'Sem conexão com a internet.']) {
+    const w = montar([s('a'), s('b')], async () => { throw new Error(msg); });
+    assert.equal(await w.FF.Sync.enviar(), 0);
+    assert.deepEqual(w.FF.S.d.recusados || [], []);
+  }
+});
+
+test('enviar: chamadas concorrentes compartilham a mesma execução', async () => {
+  const chamados = [];
+  const w = montar([s('a'), s('b')], async x => { chamados.push(x.id); await new Promise(r => setTimeout(r, 5)); });
+  const [n1, n2] = await Promise.all([w.FF.Sync.enviar(), w.FF.Sync.enviar()]);
+  assert.equal(n1, 2); assert.equal(n2, 2);
+  assert.deepEqual(chamados, ['a', 'b']);
+  assert.equal(await w.FF.Sync.enviar(), 0);
 });
