@@ -38,6 +38,27 @@ test('matriculado vê as fichas da academia, sem botões de criar/editar/excluir
   } finally { await context.close(); }
 });
 
+test('concluir o onboarding mantém as fichas da academia (não troca por fichas padrão)', async () => {
+  // aluno que entrou e ainda não fez o onboarding: as fichas chegam enquanto ele preenche
+  const { page, context, erros } = await h.abrir({ estado: base(), armazenamento: { 'freakyfit.v1': { onboarded: false, ownerId: A } }, url: '/#/treinar' });
+  try {
+    await page.waitForSelector('.onboard');
+    await page.waitForFunction(() => window.FF.S.d.routines.some(r => r.id === 'f1'));
+    for (let i = 0; i < 3 && await page.locator('.onboard').count(); i++) {
+      const f = page.locator('.onboard form[data-form=onb]');
+      if (await f.locator('input[name=name]').count()) await f.locator('input[name=name]').fill('Ana');
+      if (await f.locator('input[name=weight]').count()) await f.locator('input[name=weight]').fill('80');
+      if (await f.locator('input[name=target]').count()) await f.locator('input[name=target]').fill('75');
+      await f.locator('button:not([type=button])').click();
+    }
+    await page.waitForSelector('.onboard', { state: 'detached' });
+    assert.deepEqual(await page.evaluate(() => window.FF.S.d.routines.map(r => r.id)), ['f1']);
+    await page.getByRole('heading', { name: 'Treino A' }).waitFor();
+    assert.equal(await page.locator('.routine-card').count(), 1);
+    assert.deepEqual(erros, []);
+  } finally { await context.close(); }
+});
+
 test('sem ficha: "Sua ficha está sendo preparada" e treino livre disponível', async () => {
   const { page, context } = await h.abrir({ estado: base({ fichas: [] }), armazenamento: { 'freakyfit.v1': local() }, url: '/#/treinar' });
   try {

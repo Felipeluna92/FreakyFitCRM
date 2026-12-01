@@ -471,12 +471,12 @@
       const d = Onb.draft, w = U.parseNum(d.weight), t = U.parseNum(d.target);
       S.d.profile = { name: d.name.trim(), height: U.parseNum(d.height) || null, startWeight: w, targetWeight: t, targetDate: d.targetDate || '', weeklyGoal: d.weeklyGoal };
       S.d.bodyLogs = [{ date: U.dayKey(), weight: w }];
-      S.d.routines = FF.Data.defaultRoutines();
+      // As fichas vêm da academia (FF.Matricula) e podem já ter chegado: o onboarding nunca as troca.
       S.d.onboarded = true;
       S.save();
       Onb.close();
       FF.render(true);
-      UI.toast('Painel pronto. Deixei 3 fichas para você ajustar.');
+      UI.toast('Painel pronto.');
     },
   });
   FF.forms.onb = (v, form) => {
