@@ -137,3 +137,44 @@ test('itens que não são array são recusados', async () => {
   await assert.rejects(inserir(prof, mat, 'Treino A', { a: 1 }), /check constraint/);
   await assert.rejects(inserir(prof, mat, 'Treino A', 'texto'), /check constraint/);
 });
+
+test('itens da ficha: objetos com exerciseId texto e números inteiros dentro dos limites', async () => {
+  const { prof, gestor, mat } = await cenario();
+  const ok = { exerciseId: 'supino', sets: 3, repMin: 8, repMax: 12, rest: 60 };
+  // limites aceitos
+  const limites = [{ ...ok, sets: 1, repMin: 1, repMax: 1, rest: 0 }, { ...ok, sets: 20, repMin: 100, repMax: 100, rest: 900 }];
+  assert.equal((await inserir(prof, mat, 'Limites', limites)).itens.length, 2);
+  assert.ok(await inserir(prof, mat, 'Vazia', []));
+  const ruins = [
+    ['não é objeto', ['supino']],
+    ['nulo', [null]],
+    ['sem exerciseId', [{ ...ok, exerciseId: undefined }]],
+    ['exerciseId número', [{ ...ok, exerciseId: 42 }]],
+    ['exerciseId vazio', [{ ...ok, exerciseId: '  ' }]],
+    ['exerciseId enorme', [{ ...ok, exerciseId: 'x'.repeat(101) }]],
+    ['sets texto', [{ ...ok, sets: '<img src=x onerror=alert(1)>' }]],
+    ['sets numérico em texto', [{ ...ok, sets: '3' }]],
+    ['sets 0', [{ ...ok, sets: 0 }]],
+    ['sets 21', [{ ...ok, sets: 21 }]],
+    ['sets fracionário', [{ ...ok, sets: 2.5 }]],
+    ['sets enorme', [{ ...ok, sets: 1e9 }]],
+    ['sem repMin', [{ ...ok, repMin: undefined }]],
+    ['repMin 0', [{ ...ok, repMin: 0 }]],
+    ['repMax 101', [{ ...ok, repMax: 101 }]],
+    ['repMin > repMax', [{ ...ok, repMin: 12, repMax: 8 }]],
+    ['rest negativo', [{ ...ok, rest: -1 }]],
+    ['rest 901', [{ ...ok, rest: 901 }]],
+    ['rest nulo', [{ ...ok, rest: null }]],
+    ['um bom e um ruim', [ok, { ...ok, sets: 50 }]],
+  ];
+  for (const [caso, itens] of ruins) {
+    await assert.rejects(inserir(prof, mat, 'Ruim', itens), /Ficha inválida\./, caso);
+  }
+  // o update passa pela mesma validação
+  const f = await inserir(gestor, mat, 'Boa', [ok]);
+  await assert.rejects(
+    como(gestor, c => c.query('update fichas set itens=$2 where id=$1', [f.id, JSON.stringify([{ ...ok, rest: 5000 }])])),
+    /Ficha inválida\./);
+  const up = await como(gestor, c => c.query('update fichas set itens=$2 where id=$1 returning itens', [f.id, JSON.stringify([{ ...ok, sets: 5 }])]));
+  assert.equal(up.rows[0].itens[0].sets, 5);
+});

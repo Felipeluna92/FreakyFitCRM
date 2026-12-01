@@ -104,7 +104,7 @@
     const fmt = v => String(Math.round(v * 100) / 100).replace('.', ',');
     UI.modal({
       title: x.name, width: 480, cls: 'sheet-set',
-      body: `<p class="ss-meta">Série <b>${j + 1}</b> de ${e.sets.length} · meta ${e.target.repMin}–${e.target.repMax} reps</p>
+      body: `<p class="ss-meta">Série <b>${j + 1}</b> de ${e.sets.length} · meta ${U.esc(e.target.repMin)}–${U.esc(e.target.repMax)} reps</p>
         ${x.bar ? `<canvas class="bar3d ss-bar" data-kg="${w}" role="img" aria-label="Barra carregada; arraste para girar"></canvas>` : ''}
         <label class="ss-big"><input id="ss-w" inputmode="decimal" autocomplete="off" value="${fmt(w)}" aria-label="Carga em quilos"><span>kg</span></label>
         <div class="ruler" id="ss-ruler" aria-label="Régua de carga"></div>

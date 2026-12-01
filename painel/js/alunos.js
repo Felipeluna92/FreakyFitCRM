@@ -172,7 +172,7 @@
   const quando = ms => `${U.dateFull(ms)}, ${new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
   function resumoFicha(f) {
     const nomes = FF.Data.LIBRARY;
-    return f.itens.map(i => `${U.esc((nomes.find(e => e.id === i.exerciseId) || { name: 'Exercício removido' }).name)} <span class="muted">${i.sets}×${i.repMin === i.repMax ? i.repMin : `${i.repMin}-${i.repMax}`} · ${i.rest}s</span>`).join('<br>');
+    return (Array.isArray(f.itens) ? f.itens : []).filter(i => i && typeof i === 'object').map(i => `${U.esc((nomes.find(e => e.id === i.exerciseId) || { name: 'Exercício removido' }).name)} <span class="muted">${U.esc(i.sets)}×${U.esc(i.repMin === i.repMax ? i.repMin : `${i.repMin}-${i.repMax}`)} · ${U.esc(i.rest)}s</span>`).join('<br>');
   }
 
   function desenharAluno(root, { aluno: a, treinos, presencas, fichas }) {

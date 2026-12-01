@@ -5,6 +5,8 @@
   const { U, I, UI } = FF;
 
   const PADRAO = { sets: 3, repMin: 8, repMax: 12, rest: 90 };
+  /* Os mesmos limites da migração fichas_validacao e de FF.Sync.fichasParaRotinas. */
+  const LIMITE = { sets: 20, reps: 100, rest: 900 };
   const exercicio = id => FF.Data.LIBRARY.find(e => e.id === id) || { id, name: 'Exercício removido' };
 
   /* <option> agrupados por músculo, na ordem de FF.Data.MUSCLES. */
@@ -20,7 +22,7 @@
   function abrir(matriculaId, ficha = null, { ordem = 0 } = {}) {
     const rascunho = {
       nome: ficha ? ficha.nome : '', foco: ficha ? ficha.foco : '',
-      itens: ficha ? ficha.itens.map(i => ({ ...i })) : [],
+      itens: ficha ? (Array.isArray(ficha.itens) ? ficha.itens : []).filter(i => i && typeof i === 'object').map(i => ({ ...i })) : [],
     };
     let layer = null, host = null;
     const original = UI.closeModal;
@@ -63,10 +65,14 @@
         const caixa = k => host.querySelector(`input[data-i="${i}"][data-k="${k}"]`);
         const sets = inteiro(it.sets), repMin = inteiro(it.repMin), repMax = inteiro(it.repMax), rest = inteiro(it.rest);
         if (!(sets >= 1)) erros.push([caixa('sets'), 'Mínimo 1 série.']);
+        else if (sets > LIMITE.sets) erros.push([caixa('sets'), `Máximo ${LIMITE.sets} séries.`]);
         if (!(repMin >= 1)) erros.push([caixa('repMin'), 'Mínimo 1 repetição.']);
-        if (repMin >= 1 && !(repMax >= repMin)) erros.push([caixa('repMax'), 'O máximo deve ser maior ou igual ao mínimo.']);
+        else if (repMin > LIMITE.reps) erros.push([caixa('repMin'), `Máximo ${LIMITE.reps} repetições.`]);
+        if (repMax > LIMITE.reps) erros.push([caixa('repMax'), `Máximo ${LIMITE.reps} repetições.`]);
+        else if (repMin >= 1 && !(repMax >= repMin)) erros.push([caixa('repMax'), 'O máximo deve ser maior ou igual ao mínimo.']);
         else if (!(repMax >= 1)) erros.push([caixa('repMax'), 'Mínimo 1 repetição.']);
         if (!(rest >= 0)) erros.push([caixa('rest'), 'O descanso não pode ser negativo.']);
+        else if (rest > LIMITE.rest) erros.push([caixa('rest'), `Máximo ${LIMITE.rest} segundos.`]);
         return { exerciseId: it.exerciseId, sets, repMin, repMax, rest };
       });
       return { itens, erros };

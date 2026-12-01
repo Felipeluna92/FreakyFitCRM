@@ -3,6 +3,25 @@
   'use strict';
   const FF = (window.FF = window.FF || {});
 
+  const texto = v => (v === null || v === undefined ? '' : String(v));
+  const numero = v => (typeof v === 'number' ? v : typeof v === 'string' && /^\s*-?\d+(\.\d+)?\s*$/.test(v) ? Number(v) : NaN);
+  const inteiro = (v, min, max, padrao) => {
+    const n = numero(v);
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : padrao;
+  };
+  function itemFicha(i) {
+    if (!i || typeof i !== 'object' || Array.isArray(i)) return null;
+    if (typeof i.exerciseId !== 'string' || !i.exerciseId.trim() || i.exerciseId.length > 100) return null;
+    const repMin = inteiro(i.repMin, 1, 100, 8);
+    return {
+      exerciseId: i.exerciseId,
+      sets: inteiro(i.sets, 1, 20, 3),
+      repMin,
+      repMax: Math.max(repMin, inteiro(i.repMax, 1, 100, 12)),
+      rest: inteiro(i.rest, 0, 900, 90),
+    };
+  }
+
   /* Treinos fictícios do antigo modo de exemplo: nunca vão ao servidor nem voltam dele. */
   const ehDemo = s => /^demo-/.test(String(s && s.id));
 
@@ -18,9 +37,14 @@
       (locais || []).forEach(s => mapa.set(s.id, s));
       return [...mapa.values()].sort((a, b) => a.startedAt - b.startedAt);
     },
+    /* A ficha vem de outra pessoa (o professor): só passam exerciseId texto e números inteiros
+       dentro dos limites da migração fichas_validacao. Item sem exerciseId válido é descartado. */
     fichasParaRotinas(fichas) {
       return [...(fichas || [])].sort((a, b) => (a.ordem || 0) - (b.ordem || 0))
-        .map(f => ({ id: f.id, name: f.nome, focus: f.foco, items: f.itens }));
+        .map(f => ({
+          id: String(f.id), name: texto(f.nome), focus: texto(f.foco),
+          items: (Array.isArray(f.itens) ? f.itens : []).map(itemFicha).filter(Boolean),
+        }));
     },
 
     /* Envia em ordem. Erro transitório (rede, 5xx): para. Recusa permanente de um treino: registra

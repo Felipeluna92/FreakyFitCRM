@@ -219,3 +219,30 @@ test('modo de exemplo: sem entrada no onboarding, nada é enviado e "Começar do
     assert.deepEqual(erros, []);
   } finally { await context.close(); }
 });
+
+test('ficha maliciosa vinda do servidor não roda script e é higienizada no app do aluno', async () => {
+  const xss = '<img src=x onerror="window.__xss=1">';
+  const ruim = { ...ficha, nome: xss, foco: xss, itens: [
+    { exerciseId: 'supino-reto', sets: xss, repMin: xss, repMax: 1e9, rest: 1e9 },
+    { exerciseId: xss, sets: 3, repMin: 8, repMax: 12, rest: 90 },
+    { exerciseId: 42, sets: 3 }, null,
+  ] };
+  const { page, context, erros } = await h.abrir({ estado: base({ fichas: [ruim] }), armazenamento: { 'freakyfit.v1': local() }, url: '/#/treinar' });
+  try {
+    await page.locator('.routine-card').first().waitFor();
+    const r = await page.evaluate(() => window.FF.S.d.routines[0]);
+    assert.equal(r.name, xss);
+    assert.deepEqual(r.items, [
+      { exerciseId: 'supino-reto', sets: 3, repMin: 8, repMax: 100, rest: 900 },
+      { exerciseId: xss, sets: 3, repMin: 8, repMax: 12, rest: 90 },
+    ]);
+    assert.match(await page.locator('.routine-card').first().innerText(), /<img src=x/);
+    await page.goto('/#/');
+    await page.evaluate(() => { window.FF.Session.start(window.FF.S.d.routines[0].id); });
+    await page.waitForSelector('.session');
+    assert.equal(await page.locator('.set-row').count(), 6);
+    await page.waitForTimeout(200);
+    assert.equal(await page.evaluate(() => window.__xss), undefined, 'nenhum script rodou');
+    assert.deepEqual(erros, []);
+  } finally { await context.close(); }
+});

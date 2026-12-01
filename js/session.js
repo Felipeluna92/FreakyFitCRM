@@ -11,10 +11,11 @@
 
   function makeExercise(exerciseId, target) {
     const t = target || { sets: 3, repMin: 8, repMax: 12, rest: S.d.settings.rest };
+    const n = Math.min(20, Math.max(1, Math.round(Number(t.sets)) || 1)); // ficha vem de fora: nunca trava a tela
     return {
       exerciseId,
       target: { sets: t.sets, repMin: t.repMin, repMax: t.repMax, rest: t.rest },
-      sets: Array.from({ length: t.sets }, () => ({ w: '', r: '', done: false })),
+      sets: Array.from({ length: n }, () => ({ w: '', r: '', done: false })),
     };
   }
 
@@ -33,9 +34,9 @@
     const ph = placeholders(e, j);
     return `<div class="set-row ${s.done ? 'done' : ''} ${s.pr ? 'is-pr' : ''}" data-ex="${i}" data-set="${j}">
       <span class="set-n">${j + 1}</span>
-      <span class="set-prev">${ph.prev ? `${U.num(ph.prev.w, 2)} × ${ph.prev.r}` : '—'}</span>
+      <span class="set-prev">${ph.prev ? `${U.num(ph.prev.w, 2)} × ${U.esc(ph.prev.r)}` : '—'}</span>
       <input class="set-input" data-field="w" inputmode="decimal" autocomplete="off" placeholder="${fmtInput(ph.w)}" value="${fmtInput(s.w)}" aria-label="Carga da série ${j + 1} em quilos" ${U.coarse() ? 'readonly data-act="set-sheet"' : ''}>
-      <input class="set-input" data-field="r" inputmode="numeric" autocomplete="off" placeholder="${ph.r}" value="${fmtInput(s.r)}" aria-label="Repetições da série ${j + 1}" ${U.coarse() ? 'readonly data-act="set-sheet"' : ''}>
+      <input class="set-input" data-field="r" inputmode="numeric" autocomplete="off" placeholder="${U.esc(ph.r)}" value="${fmtInput(s.r)}" aria-label="Repetições da série ${j + 1}" ${U.coarse() ? 'readonly data-act="set-sheet"' : ''}>
       <button class="set-check" data-act="set-toggle" aria-pressed="${s.done}" aria-label="Concluir série ${j + 1}">${I('check')}</button>
     </div>`;
   }
@@ -45,7 +46,7 @@
     const icon = sug ? (sug.kind === 'up' ? 'trend' : sug.kind === 'down' ? 'down' : 'target') : 'bolt';
     const hint = sug
       ? `<b>${U.num(sug.w, 2)} kg × ${sug.reps}</b> <span>${U.esc(sug.msg)}</span>`
-      : `<span>Primeira vez aqui. Escolha uma carga em que consiga <b>${e.target.repMin}–${e.target.repMax} reps</b> com boa técnica.</span>`;
+      : `<span>Primeira vez aqui. Escolha uma carga em que consiga <b>${U.esc(e.target.repMin)}–${U.esc(e.target.repMax)} reps</b> com boa técnica.</span>`;
     return `<section class="card ex-card reveal ${e.sets.every(s => s.done) ? 'complete' : ''}" data-card="${i}">
       <div class="ex-head">
         <div><h3 class="ex-name">${U.esc(x.name)}</h3><span class="small dim">${U.esc(x.muscle)} · descanso ${U.clock(e.target.rest)}</span></div>
@@ -125,7 +126,7 @@
       const j = e.sets.findIndex(s => !s.done);
       if (j < 0) continue;
       const ph = placeholders(e, j), w = e.sets[j].w !== '' ? e.sets[j].w : ph.w;
-      return `<b>${U.esc(S.ex(e.exerciseId).name)}</b>Série ${j + 1} de ${e.sets.length}${w !== '' ? ` · ${U.num(w, 2)} kg` : ''} · ${e.target.repMin}–${e.target.repMax} reps`;
+      return `<b>${U.esc(S.ex(e.exerciseId).name)}</b>Série ${j + 1} de ${e.sets.length}${w !== '' ? ` · ${U.num(w, 2)} kg` : ''} · ${U.esc(e.target.repMin)}–${U.esc(e.target.repMax)} reps`;
     }
     return '<b>Última série feita</b>Conclua o treino quando estiver pronto';
   }

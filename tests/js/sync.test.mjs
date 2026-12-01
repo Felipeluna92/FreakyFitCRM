@@ -108,3 +108,23 @@ test('modo demonstração: treinos demo-* nunca são pendentes nem enviados', as
   assert.equal(await w.FF.Sync.enviar(), 1);
   assert.deepEqual(chamados, ['a']);
 });
+
+test('fichasParaRotinas higieniza itens vindos do servidor', () => {
+  const { Sync } = carregar(['js/sync.js']).FF;
+  const [r] = Sync.fichasParaRotinas([{ id: 7, nome: 3, foco: null, ordem: 0, itens: [
+    { exerciseId: 'supino-reto', sets: 4, repMin: 8, repMax: 12, rest: 90 },
+    { exerciseId: 'remada', sets: '<img src=x onerror=alert(1)>', repMin: '10', repMax: 6.6, rest: 1e9 },
+    { exerciseId: 'agachamento', sets: 1e9, repMin: -3, repMax: 500, rest: -10 },
+    { exerciseId: 'rosca', sets: 0, repMin: 15, repMax: 10, rest: '60' },
+    { exerciseId: '', sets: 3 }, { exerciseId: 42, sets: 3 }, { sets: 3 }, null, 'texto', ['x'],
+  ] }]);
+  assert.equal(r.id, '7'); assert.equal(r.name, '3'); assert.equal(r.focus, '');
+  assert.deepEqual(r.items, [
+    { exerciseId: 'supino-reto', sets: 4, repMin: 8, repMax: 12, rest: 90 },
+    { exerciseId: 'remada', sets: 3, repMin: 10, repMax: 10, rest: 900 },
+    { exerciseId: 'agachamento', sets: 20, repMin: 1, repMax: 100, rest: 0 },
+    { exerciseId: 'rosca', sets: 1, repMin: 15, repMax: 15, rest: 60 },
+  ]);
+  // itens que não são lista viram ficha vazia
+  assert.deepEqual(Sync.fichasParaRotinas([{ id: 'f', nome: 'A', foco: 'P', itens: { a: 1 } }])[0].items, []);
+});

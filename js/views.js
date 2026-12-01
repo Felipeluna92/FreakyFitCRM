@@ -69,7 +69,7 @@
           <span class="eyebrow">${next ? 'Próximo treino' : 'Comece aqui'}</span>
           <h2 class="hero-title">${heroName}</h2>
           ${next ? `<p class="muted">${esc(next.focus)}</p>
-          <div class="hero-meta"><span>${I('dumbbell')}${U.plural(next.items.length, 'exercício', 'exercícios')}</span><span>${I('list')}${U.plural(next.items.reduce((t, i) => t + i.sets, 0), 'série', 'séries')}</span><span>${I('clock')}cerca de ${U.duration(estimate * 60000)}</span></div>
+          <div class="hero-meta"><span>${I('dumbbell')}${U.plural(next.items.length, 'exercício', 'exercícios')}</span><span>${I('list')}${U.plural(next.items.reduce((t, i) => t + (Number(i.sets) || 0), 0), 'série', 'séries')}</span><span>${I('clock')}cerca de ${U.duration(estimate * 60000)}</span></div>
           <div class="row wrap">${startBtn(next.id)}<a class="btn btn-lg btn-ghost" href="#/treinar">Ver fichas</a></div>${FF.Matricula.podeTreinar() || S.d.active ? '' : '<p class="muted" style="margin-top:12px">Você não está matriculado em nenhuma academia. <a href="#/treinar">Tenho um convite</a></p>'}`
           : FF.Matricula.podeTreinar()
             ? `<p class="muted" style="margin:10px 0 18px">Sua ficha está sendo preparada. Enquanto isso, faça um treino livre.</p><button class="btn btn-primary btn-lg" data-act="s-start">${I('bolt')} Treino livre</button>`
@@ -104,7 +104,7 @@
             : empty('target', 'Sem meta definida', 'Defina seu peso alvo para ver a previsão.', '<a class="btn" href="#/corpo">Definir meta</a>')}
           </article>
           <article class="card reveal"><div class="card-head"><h2 class="section-title">Recordes recentes</h2></div>
-            ${prs.length ? `<div class="list">${prs.map(x => `<div class="list-item"><span class="li-ico">${I('trophy')}</span><span class="li-main"><span class="li-title">${esc(S.ex(x.exerciseId).name)}</span><span class="li-sub">${esc(U.relDay(x.at))} · +${U.num(x.gain, 2)} kg</span></span><span class="li-end"><strong>${U.num(x.w, 2)} kg</strong><span class="small dim">× ${x.r}</span></span></div>`).join('')}</div>`
+            ${prs.length ? `<div class="list">${prs.map(x => `<div class="list-item"><span class="li-ico">${I('trophy')}</span><span class="li-main"><span class="li-title">${esc(S.ex(x.exerciseId).name)}</span><span class="li-sub">${esc(U.relDay(x.at))} · +${U.num(x.gain, 2)} kg</span></span><span class="li-end"><strong>${U.num(x.w, 2)} kg</strong><span class="small dim">× ${esc(x.r)}</span></span></div>`).join('')}</div>`
             : empty('trophy', 'Nenhum recorde ainda', 'Supere uma carga anterior e ele aparece aqui.')}
           </article>
         </div>
@@ -137,7 +137,7 @@
           <span class="row" style="gap:0">${next && next.id === r.id ? '<span class="badge" style="margin-right:6px">Próximo</span>' : ''}
           </span></div>
         <div><h2 class="section-title">${esc(r.name)}</h2><span class="small dim">${esc(r.focus || 'Sem foco definido')}</span></div>
-        <ul class="routine-ex">${r.items.slice(0, 4).map(i => `<li>${i.sets}× ${esc(S.ex(i.exerciseId).name)}</li>`).join('')}${r.items.length > 4 ? `<li class="dim">+ ${r.items.length - 4} exercícios</li>` : ''}</ul>
+        <ul class="routine-ex">${r.items.slice(0, 4).map(i => `<li>${esc(i.sets)}× ${esc(S.ex(i.exerciseId).name)}</li>`).join('')}${r.items.length > 4 ? `<li class="dim">+ ${r.items.length - 4} exercícios</li>` : ''}</ul>
         ${startBtn(r.id, 'btn-block')}
       </article>`).join('')}</section>` : pode ? vazio : ''}
       <h2 class="section-title reveal" style="margin:28px 0 12px">Ferramentas</h2>
@@ -191,7 +191,7 @@
       ${goalsCard()}
       <article class="card mt reveal"><div class="card-head"><h2 class="section-title">Histórico do exercício</h2></div>
         <div class="table-wrap"><table><thead><tr><th>Data</th><th>Top set</th><th>1RM est.</th><th>Séries</th><th>Volume</th></tr></thead><tbody>
-        ${[...entries].reverse().slice(0, 12).map(e => `<tr><td>${U.dateMed(e.at)}</td><td>${U.num(e.top.w, 2)} kg × ${e.top.r}</td><td>${U.num(e.e1rm, 1)} kg</td><td>${e.sets.length}</td><td>${U.tons(e.volume)}</td></tr>`).join('')}
+        ${[...entries].reverse().slice(0, 12).map(e => `<tr><td>${U.dateMed(e.at)}</td><td>${U.num(e.top.w, 2)} kg × ${esc(e.top.r)}</td><td>${U.num(e.e1rm, 1)} kg</td><td>${e.sets.length}</td><td>${U.tons(e.volume)}</td></tr>`).join('')}
         </tbody></table></div></article>
     </div>`;
   };
@@ -358,7 +358,7 @@
           <div class="summary-stat" style="text-align:center"><strong style="font-size:25px">${U.duration(s.endedAt - s.startedAt)}</strong><span>duração</span></div>
         </div>
         ${s.exercises.map(e => { const pr = prs.find(p => p.exerciseId === e.exerciseId); return `<div style="margin-bottom:13px"><div class="row between"><strong>${esc(S.ex(e.exerciseId).name)}</strong>${pr ? `<span class="badge">${I('trophy')} Recorde</span>` : ''}</div>
-          <div class="small muted num">${e.sets.map(x => `${U.num(x.w, 2)} kg × ${x.r}`).join('  ·  ')}</div></div>`; }).join('')}`,
+          <div class="small muted num">${e.sets.map(x => `${U.num(x.w, 2)} kg × ${esc(x.r)}`).join('  ·  ')}</div></div>`; }).join('')}`,
       foot: `<button class="btn btn-danger" data-act="session-del" data-id="${esc(s.id)}">${I('trash')} Excluir</button><button class="btn" data-act="modal-close">Fechar</button>`,
     });
   }

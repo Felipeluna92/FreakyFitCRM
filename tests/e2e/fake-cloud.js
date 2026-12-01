@@ -99,6 +99,12 @@
   const paraFicha = f => ({ id: f.id, nome: f.nome, foco: f.foco, itens: f.itens, ordem: f.ordem });
   const ordenar = fichas => fichas.slice().sort((a, b) => a.ordem - b.ordem).map(paraFicha);
   const inicioDe = m => m.inicio ?? m.criadaEm;
+  /* Espelha ficha_itens_validos (migração fichas_validacao). */
+  const inteiroEntre = (v, min, max) => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+  const itensValidos = itens => Array.isArray(itens) && itens.every(i => i && typeof i === 'object' && !Array.isArray(i)
+    && typeof i.exerciseId === 'string' && i.exerciseId.trim().length >= 1 && i.exerciseId.trim().length <= 100
+    && inteiroEntre(i.sets, 1, 20) && inteiroEntre(i.repMin, 1, 100) && inteiroEntre(i.repMax, i.repMin, 100)
+    && inteiroEntre(i.rest, 0, 900));
   const ativaDe = (e, userId) => e.matriculas.find(m => m.alunoId === userId && m.ativa) || null;
 
   /* Matrícula em vigor quando o treino começou (espelha treinos_carimbar): inicio <= t e (sem fim ou fim >= t),
@@ -267,6 +273,7 @@
       return servidor(e => {
         matriculaVisivel(e, matriculaId, podeEditar);
         if (!String(ficha.nome || '').trim()) throw new Error('Informe o nome da ficha.');
+        if (!itensValidos(ficha.itens || [])) throw recusa('Ficha inválida.');
         const campos = { nome: ficha.nome, foco: ficha.foco || '', itens: ficha.itens || [], ordem: ficha.ordem || 0 };
         let f = ficha.id && e.fichas.find(x => x.id === ficha.id && x.matriculaId === matriculaId);
         if (ficha.id && !f) throw recusa(SEM_PERMISSAO);

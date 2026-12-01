@@ -328,7 +328,18 @@ test('editor de ficha valida nome, exercícios, séries, repetições e descanso
     await page.getByText('O máximo deve ser maior ou igual ao mínimo.').waitFor();
     await page.getByText('O descanso não pode ser negativo.').waitFor();
     assert.equal((await fake.estado()).fichas.length, 0);
+    // limites de cima (os mesmos da validação do banco)
+    await it.locator('input[data-k=sets]').fill('21');
+    await it.locator('input[data-k=repMin]').fill('101');
+    await it.locator('input[data-k=repMax]').fill('101');
+    await it.locator('input[data-k=rest]').fill('901');
+    await page.locator('#fi-salvar').click();
+    await page.getByText('Máximo 20 séries.').waitFor();
+    assert.equal(await page.getByText('Máximo 100 repetições.').count(), 2);
+    await page.getByText('Máximo 900 segundos.').waitFor();
+    assert.equal((await fake.estado()).fichas.length, 0);
     await it.locator('input[data-k=sets]').fill('3');
+    await it.locator('input[data-k=repMin]').fill('12');
     await it.locator('input[data-k=repMax]').fill('12');
     await it.locator('input[data-k=rest]').fill('0');
     await page.locator('#fi-salvar').click();
@@ -477,6 +488,25 @@ test('fechar o editor com alterações pede confirmação; sem alterações fech
     await page.locator('#fi-salvar').click();
     await page.locator('.ficha-row', { hasText: 'X' }).waitFor();
     assert.equal(await page.locator('.modal-layer:not(.closing)').count(), 0);
+  } finally { await context.close(); }
+});
+
+test('ficha gravada com itens maliciosos aparece escapada no painel; o fake recusa salvar assim', async () => {
+  const xss = '<img src=x onerror="window.__xss=1">';
+  const fichas = [{ id: 'f1', matriculaId: M1, nome: xss, foco: xss, ordem: 0, itens: [{ exerciseId: 'supino-reto', sets: xss, repMin: xss, repMax: xss, rest: xss }, null] }];
+  const { page, context, erros } = await h.abrir({ estado: comProf({ matriculas: [mat()], fichas }), url: `/painel/#/aluno/${M1}` });
+  try {
+    await entrar(page, 'gestor@exemplo.com');
+    await page.locator('.ficha-row').waitFor();
+    assert.match(await page.locator('.ficha-row').innerText(), /<img src=x onerror="window.__xss=1">×/);
+    await page.waitForTimeout(200);
+    assert.equal(await page.evaluate(() => window.__xss), undefined, 'nenhum script rodou');
+    const r = await page.evaluate(async m => {
+      try { await window.FF.Cloud.salvarFicha(m, { nome: 'X', itens: [{ exerciseId: 'supino-reto', sets: 21, repMin: 8, repMax: 12, rest: 90 }] }); return 'salvou'; }
+      catch (e) { return e.message; }
+    }, M1);
+    assert.equal(r, 'Ficha inválida.');
+    assert.deepEqual(erros, []);
   } finally { await context.close(); }
 });
 
