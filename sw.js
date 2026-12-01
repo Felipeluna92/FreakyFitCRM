@@ -1,5 +1,5 @@
 /* FreakyFit — funcionamento offline. Aumente VERSION a cada nova publicação. */
-const VERSION = 'freakyfit-v5';
+const VERSION = 'freakyfit-v6';
 const FONTS = 'freakyfit-fonts';
 const SUPABASE_JS = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js';
 const SHELL = [
@@ -59,8 +59,12 @@ self.addEventListener('fetch', event => {
   }
   if (url.origin !== self.location.origin) return;
 
+  /* Só o app do aluno abre offline pelo index.html guardado (rotas ficam no hash).
+     Painel, admin e qualquer outra página vão direto à rede, sem passar pelo cache. */
   if (req.mode === 'navigate') {
-    event.respondWith(caches.match('/index.html', { cacheName: VERSION }).then(hit => hit || fetch(req)));
+    if (url.pathname === '/' || url.pathname === '/index.html') {
+      event.respondWith(caches.match('/index.html', { cacheName: VERSION }).then(hit => hit || fetch(req)));
+    }
     return;
   }
   event.respondWith(caches.match(url.pathname, { cacheName: VERSION }).then(hit => hit || fetch(req)));

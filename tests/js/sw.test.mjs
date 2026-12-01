@@ -62,7 +62,7 @@ function buscar(w, url, extra = {}) {
 
 test('VERSION e SHELL incluem os arquivos da nuvem', () => {
   const { sw } = carregar();
-  assert.equal(sw.VERSION, 'freakyfit-v5');
+  assert.equal(sw.VERSION, 'freakyfit-v6');
   for (const f of ['/js/config.js', '/js/cloud.js', '/js/sync.js', '/js/matricula.js']) assert.ok(sw.SHELL.includes(f), f);
 });
 
@@ -74,7 +74,7 @@ test('SHELL lista só arquivos que existem', () => {
 test('o supabase-js do CDN é guardado na instalação e servido do cache', async () => {
   const w = carregar();
   await instalar(w);
-  const guardado = w.lojas.get('freakyfit-v5').get(CDN);
+  const guardado = w.lojas.get('freakyfit-v6').get(CDN);
   assert.ok(guardado, 'CDN no cache da versão');
   assert.equal(guardado.modo, 'cors');
   const r = await buscar(w, CDN);
@@ -92,7 +92,7 @@ test('pedidos ao Supabase não são interceptados', async () => {
 test('instalação do SHELL não falha se o CDN estiver fora', async () => {
   const w = carregar({ cdnFalha: true });
   await instalar(w);
-  const loja = w.lojas.get('freakyfit-v5');
+  const loja = w.lojas.get('freakyfit-v6');
   assert.ok(loja.has('/index.html'));
   assert.equal(loja.has(CDN), false);
 });
@@ -103,7 +103,21 @@ test('falta no cache: o supabase-js é buscado, guardado e devolvido', async () 
   const r = await buscar(w, CDN);
   assert.equal(r.de, 'rede-viva');
   assert.deepEqual(w.buscas, [CDN]);
-  assert.equal(w.lojas.get('freakyfit-v5').get(CDN), r);
+  assert.equal(w.lojas.get('freakyfit-v6').get(CDN), r);
   await buscar(w, CDN);
   assert.deepEqual(w.buscas, [CDN], 'segunda vez vem do cache');
+});
+
+test('navegação: só o app do aluno usa o index.html do cache; painel e admin vão à rede', async () => {
+  const w = carregar();
+  await instalar(w);
+  const nav = { mode: 'navigate' };
+  for (const u of ['https://app.test/', 'https://app.test/index.html', 'https://app.test/?convite=ABCD2345']) {
+    const r = await buscar(w, u, nav);
+    assert.equal(r && r.url, '/index.html', u);
+  }
+  for (const u of ['https://app.test/painel/', 'https://app.test/painel/index.html', 'https://app.test/admin/', 'https://app.test/painel', 'https://app.test/outra']) {
+    assert.equal(buscar(w, u, nav), undefined, `${u} não é interceptada`);
+  }
+  assert.deepEqual(w.buscas, []);
 });
