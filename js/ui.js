@@ -9,6 +9,8 @@
   const UI = (FF.UI = {
     $,
     toast(msg, kind = 'ok', ms = 3000) {
+      /* Mesma mensagem já na tela (ex.: sessão terminada avisada pela página e pelo módulo): não repete. */
+      if ([...$('#toast-root').children].some(t => !t.classList.contains('out') && t.textContent === msg)) return;
       const el = document.createElement('div');
       el.className = `toast ${kind === 'bad' ? 'bad' : ''}`;
       el.innerHTML = `${I(kind === 'bad' ? 'alert' : 'check')}<span>${U.esc(msg)}</span>`;

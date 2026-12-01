@@ -4,8 +4,10 @@
   const FF = (window.FF = window.FF || {});
   const cfg = window.FF_CONFIG || {};
   const ready = !!(cfg.supabaseUrl && cfg.supabaseAnonKey && window.supabase && window.supabase.createClient);
-  /* Painel e admin guardam a sessão numa chave própria: entrar lá nunca troca a conta do app do aluno. */
-  const STORAGE_KEY = /^\/(painel|admin)(\/|$)/.test(location.pathname || '') ? 'freakyfit.painel.sb' : 'freakyfit.sb';
+  /* Aluno, painel e admin guardam a sessão cada um na sua chave: entrar num nunca troca a conta dos outros. */
+  const CAMINHO = location.pathname || '';
+  const STORAGE_KEY = /^\/painel(\/|$)/.test(CAMINHO) ? 'freakyfit.painel.sb'
+    : /^\/admin(\/|$)/.test(CAMINHO) ? 'freakyfit.admin.sb' : 'freakyfit.sb';
   const client = ready
     ? window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, { auth: { persistSession: true, storageKey: STORAGE_KEY } })
     : null;
@@ -13,7 +15,29 @@
   /* Recuperação de senha: o supabase-js consome o hash do link ao iniciar, então o estado é capturado aqui. */
   let recuperando = /(^|[#&])type=recovery(&|$)/.test(location.hash || '');
   if (client && client.auth && client.auth.onAuthStateChange) {
-    client.auth.onAuthStateChange(evento => { if (evento === 'PASSWORD_RECOVERY') recuperando = true; });
+    client.auth.onAuthStateChange((evento, sessao) => {
+      if (evento === 'PASSWORD_RECOVERY') recuperando = true;
+      /* Outra aba saiu ou trocou de conta: esta página não está mais logada como antes. */
+      if (evento === 'SIGNED_OUT') perder();
+      else if (evento === 'SIGNED_IN' && vigia && sessao && sessao.user && sessao.user.id !== vigia.userId) perder();
+    });
+  }
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('storage', e => {
+      if (!vigia || (e.key !== null && e.key !== STORAGE_KEY)) return;
+      const u = sessaoGuardada();
+      if (!u || u.userId !== vigia.userId) perder();
+    });
+  }
+
+  /* Vigia da sessão: a página (painel/admin) informa com quem carregou; se a sessão some, expira ou
+     troca de usuário (nesta ou em outra aba), o callback roda uma vez e a vigília termina. */
+  let vigia = null;
+  function perder() {
+    const v = vigia;
+    if (!v) return;
+    vigia = null;
+    try { v.cb(); } catch (_) { /* o callback da página não pode quebrar a chamada */ }
   }
 
   const SEM_REDE = 'Sem conexão com a internet.';
@@ -22,12 +46,31 @@
      Permissão, constraints, rede e 5xx podem passar com nova sessão ou nova matrícula: são transitórios. */
   const PERMANENTE = /^(P0001|22...)$/;
   const GENERICO = 'Não foi possível concluir. Tente de novo.';
+  const SESSAO_PERDIDA = 'Sua sessão terminou. Entre de novo.';
+  const SEM_SESSAO = /jwt (expired|invalid|malformed)|invalid jwt|bad_jwt|session_not_found|refresh_token_not_found|invalid refresh token|auth session missing/i;
 
-  function traduzir(err) {
+  /* Sessão sumiu ou venceu (≠ usuário logado sem direito): 401, PGRST301, JWT inválido, ou recusa de
+     permissão quando a sessão guardada já não é a do usuário com quem a página carregou. */
+  function semSessao(msg, code, status) {
+    if (status === 401 || code === 'PGRST301' || SEM_SESSAO.test(msg) || SEM_SESSAO.test(code)) return true;
+    if (vigia && (code === '42501' || /permission denied/i.test(msg))) {
+      const u = sessaoGuardada();
+      return !u || u.userId !== vigia.userId;
+    }
+    return false;
+  }
+
+  function traduzir(err, statusResp) {
     const msg = String((err && err.message) || '');
     const code = String((err && err.code) || '');
-    const status = err && err.status;
+    const status = (err && err.status) || statusResp;
     let texto, permanente = false;
+    if (semSessao(msg, code, status)) {
+      const e = new Error(SESSAO_PERDIDA);
+      e.code = code || undefined;
+      e.sessaoPerdida = true;
+      return e;
+    }
     if (err instanceof TypeError || /failed to fetch|networkerror|load failed|network request failed/i.test(msg)
         || (err && err.name === 'AuthRetryableFetchError') || status === 0) {
       texto = SEM_REDE;
@@ -62,11 +105,12 @@
     if (!client) throw new Error('Serviço indisponível: configuração do servidor ausente.');
     return client;
   }
+  function avisar(e) { if (e.sessaoPerdida) perder(); return e; }
   /* Executa a chamada do supabase-js: lança Error em português e devolve data. */
   async function chamar(fn) {
     let r;
-    try { r = await fn(usar()); } catch (err) { throw traduzir(err); }
-    if (r && r.error) throw traduzir(r.error);
+    try { r = await fn(usar()); } catch (err) { throw avisar(traduzir(err)); }
+    if (r && r.error) throw avisar(traduzir(r.error, r.status));
     return r ? r.data : null;
   }
   const rpc = (nome, params) => chamar(c => c.rpc(nome, params));
@@ -126,6 +170,7 @@
     ready,
 
     session: sessaoAtual,
+    vigiarSessao(userId, cb) { vigia = userId && typeof cb === 'function' ? { userId, cb } : null; },
     async signUp(email, senha, nome) {
       const d = await chamar(c => c.auth.signUp({
         email, password: senha,
@@ -140,6 +185,7 @@
     async signIn(email, senha) { await chamar(c => c.auth.signInWithPassword({ email, password: senha })); },
     /* Sempre encerra a sessão local (funciona sem internet). A revogação global é só um extra: falha ignorada. */
     async signOut() {
+      vigia = null;
       try { await usar().auth.signOut({ scope: 'global' }); } catch (_) { /* sem rede: segue para o local */ }
       await chamar(c => c.auth.signOut({ scope: 'local' }));
     },

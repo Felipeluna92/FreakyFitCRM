@@ -50,13 +50,69 @@ test('ready: falso com config vazia ou sem supabase', () => {
   assert.deepEqual(criado(), ['https://x.supabase.co', 'anon', { auth: { persistSession: true, storageKey: 'freakyfit.sb' } }]);
 });
 
-test('painel e admin guardam a sessão numa chave própria', () => {
-  for (const pathname of ['/painel/', '/painel/index.html', '/admin/', '/admin']) {
-    const { criado } = montar(undefined, { location: { origin: 'https://app.test', pathname, search: '', hash: '', href: `https://app.test${pathname}` } });
-    assert.equal(criado()[2].auth.storageKey, 'freakyfit.painel.sb', pathname);
+test('aluno, painel e admin guardam a sessão cada um na sua chave', () => {
+  const chave = pathname => montar(undefined, { location: { origin: 'https://app.test', pathname, search: '', hash: '', href: `https://app.test${pathname}` } }).criado()[2].auth.storageKey;
+  for (const p of ['/painel/', '/painel/index.html', '/painel']) assert.equal(chave(p), 'freakyfit.painel.sb', p);
+  for (const p of ['/admin/', '/admin', '/admin/index.html']) assert.equal(chave(p), 'freakyfit.admin.sb', p);
+  for (const p of ['/', '/index.html', '/administracao']) assert.equal(chave(p), 'freakyfit.sb', p);
+});
+
+test('sessão perdida: 401, PGRST301 e JWT inválido viram "Sua sessão terminou" e avisam a vigia', async () => {
+  const MSG = 'Sua sessão terminou. Entre de novo.';
+  const casos = [
+    { data: null, status: 401, error: { message: 'permission denied for function criar_academia', code: '42501' } },
+    { data: null, error: { message: 'JWT expired', code: 'PGRST301' } },
+    { data: null, error: { message: 'invalid JWT: unable to parse or verify signature' } },
+    { data: null, error: { message: 'Auth session missing!', status: 400 } },
+  ];
+  for (const caso of casos) {
+    const { C } = montar(() => caso);
+    let avisos = 0;
+    C.vigiarSessao('u1', () => { avisos++; });
+    await assert.rejects(C.criarAcademia('X', 'g@x.com'), e => { assert.equal(e.message, MSG); assert.equal(e.sessaoPerdida, true); return true; });
+    assert.equal(avisos, 1, 'avisa uma vez');
   }
-  const { criado } = montar(undefined, { location: { origin: 'https://app.test', pathname: '/', search: '', hash: '', href: 'https://app.test/' } });
-  assert.equal(criado()[2].auth.storageKey, 'freakyfit.sb');
+});
+
+test('permissão negada com usuário logado continua sendo permissão negada', async () => {
+  const { C, w } = montar(() => ({ data: null, status: 403, error: { message: 'permission denied for function criar_academia', code: '42501' } }));
+  w.localStorage.setItem('freakyfit.sb', JSON.stringify({ user: { id: 'u1' } })); /* sessão guardada do mesmo usuário */
+  C.vigiarSessao('u1', () => assert.fail('não deveria avisar'));
+  await assert.rejects(C.criarAcademia('X', 'g@x.com'), e => { assert.equal(e.message, 'Você não tem permissão para esta ação.'); assert.ok(!e.sessaoPerdida); return true; });
+});
+
+test('permissão negada sem a sessão guardada (ou de outro usuário) conta como sessão perdida', async () => {
+  const resp = () => ({ data: null, status: 403, error: { message: 'permission denied for function x', code: '42501' } });
+  for (const guardada of [null, { user: { id: 'outro' } }]) {
+    const { C, w } = montar(resp);
+    if (guardada) w.localStorage.setItem('freakyfit.sb', JSON.stringify(guardada));
+    let avisos = 0;
+    C.vigiarSessao('u1', () => { avisos++; });
+    await assert.rejects(C.criarAcademia('X', 'g@x.com'), e => e.sessaoPerdida === true);
+    assert.equal(avisos, 1);
+  }
+});
+
+test('sem vigia, 401 só traduz (login e app do aluno não são afetados)', async () => {
+  const { C } = montar(() => ({ data: null, status: 401, error: { message: 'x', code: '42501' } }));
+  await assert.rejects(C.souAdmin(), e => e.sessaoPerdida === true);
+});
+
+test('vigia: SIGNED_OUT em outra aba avisa; signOut próprio não', async () => {
+  const { C, eventos } = montar();
+  let avisos = 0;
+  C.vigiarSessao('u1', () => { avisos++; });
+  eventos.forEach(cb => cb('SIGNED_IN', { user: { id: 'u1' } }));
+  assert.equal(avisos, 0);
+  eventos.forEach(cb => cb('SIGNED_OUT', null));
+  assert.equal(avisos, 1);
+  C.vigiarSessao('u1', () => { avisos++; });
+  await C.signOut();
+  eventos.forEach(cb => cb('SIGNED_OUT', null));
+  assert.equal(avisos, 1);
+  C.vigiarSessao('u1', () => { avisos++; });
+  eventos.forEach(cb => cb('SIGNED_IN', { user: { id: 'u2' } }));
+  assert.equal(avisos, 2, 'outro usuário entrou');
 });
 
 /* Sessão como o auth-js 2.65 grava no armazenamento (token já vencido). */

@@ -29,7 +29,7 @@
     const btn = form.querySelector('button:not([type=button])');
     if (btn) { btn.disabled = true; btn.classList.add('loading'); }
     try { return await fn(); }
-    catch (err) { formError(form, (err && err.message) || 'Algo deu errado. Tente novamente.'); return false; }
+    catch (err) { if (err && err.sessaoPerdida) return false; formError(form, (err && err.message) || 'Algo deu errado. Tente novamente.'); return false; }
     finally { if (btn && btn.isConnected) { btn.disabled = false; btn.classList.remove('loading'); } }
   }
 
@@ -91,7 +91,19 @@
     } catch (err) { if (box.isConnected) box.innerHTML = `<p class="fi-erro">${U.esc(err.message)}</p>`; }
   }
 
+  /* Sessão sumiu, venceu ou mudou de usuário (ex.: outra aba entrou/saiu): volta ao login com a página limpa. */
+  function sessaoPerdida() {
+    UI.$('#view').innerHTML = '';
+    UI.$('#rail').innerHTML = '';
+    if (UI.hasModal()) UI.closeModal();
+    telas.login();
+    UI.toast('Sua sessão terminou. Entre de novo.', 'bad');
+  }
+
   async function carregar() {
+    let sessao = null;
+    try { sessao = await FF.Cloud.session(); } catch (_) { /* sem sessão legível */ }
+    if (sessao) FF.Cloud.vigiarSessao(sessao.userId, sessaoPerdida);
     if (await FF.Cloud.souAdmin()) { fechar(); UI.$('#app').hidden = false; pagina(); }
     else telas.restrito();
   }
@@ -101,7 +113,7 @@
     let sessao = null;
     try { sessao = await FF.Cloud.session(); } catch (_) { /* sem sessão legível */ }
     if (!sessao) { telas.login(); return; }
-    try { await carregar(); } catch (err) { telas.login(); UI.toast(err.message, 'bad'); }
+    try { await carregar(); } catch (err) { if (err && err.sessaoPerdida) return; telas.login(); UI.toast(err.message, 'bad'); }
   }
 
   const forms = {
@@ -128,6 +140,7 @@
         UI.toast('Academia criada.');
         listar();
       } catch (err) {
+        if (err && err.sessaoPerdida) return;
         erro.textContent = (err && err.message) || 'Algo deu errado. Tente novamente.';
         erro.hidden = false;
         dica.hidden = !(err && err.message === SEM_CONTA);

@@ -524,3 +524,18 @@ test('ordem da nova ficha é o maior ordem existente + 1', async () => {
     assert.equal((await fake.estado()).fichas.find(f => f.nome === 'D').ordem, 3);
   } finally { await context.close(); }
 });
+
+test('sessão do painel some: toast "Sua sessão terminou. Entre de novo." e volta ao login', async () => {
+  const { page, context, fake } = await h.abrir({ estado: base(), url: '/painel/' });
+  try {
+    await entrar(page);
+    await page.waitForSelector('.rail .rail-academia');
+    await fake.ajustar({ sessaoPainel: null });
+    await page.getByRole('button', { name: 'Sair' }).waitFor();
+    await page.getByRole('link', { name: 'Equipe' }).click();
+    await page.locator('.toast', { hasText: 'Sua sessão terminou. Entre de novo.' }).waitFor();
+    await page.waitForSelector('form[data-form=painel-login]');
+    assert.equal(await page.locator('.rail .rail-academia').count(), 0, 'estado limpo');
+    assert.equal(await page.getByText('Você não tem permissão para esta ação.').count(), 0);
+  } finally { await context.close(); }
+});

@@ -64,3 +64,64 @@ test('e-mail sem conta mostra a orientação "Peça para o gestor criar a conta 
     assert.equal((await fake.estado()).academias.length, 1);
   } finally { await context.close(); }
 });
+
+/* Abre outra aba do mesmo navegador (mesmo localStorage) a partir da página dada. */
+async function outraAba(page, context, caminho) {
+  const [nova] = await Promise.all([context.waitForEvent('page'), page.evaluate(c => { window.open(c); }, caminho)]);
+  await nova.waitForLoadState();
+  nova.setDefaultTimeout(6000);
+  return nova;
+}
+
+test('sessão do admin some: toast "Sua sessão terminou. Entre de novo." e volta ao login', async () => {
+  const { page, context, fake } = await h.abrir({ estado: base(), url: '/admin/' });
+  try {
+    await entrar(page, 'dono@exemplo.com');
+    await page.getByText('Força Total').waitFor();
+    await fake.ajustar({ sessaoAdmin: null });
+    await page.fill('input[name=nome]', 'Academia Leste');
+    await page.fill('input[name=emailGestor]', 'gestor@exemplo.com');
+    await page.getByRole('button', { name: 'Criar academia' }).click();
+    await page.locator('.toast', { hasText: 'Sua sessão terminou. Entre de novo.' }).waitFor();
+    await page.waitForSelector('form[data-form=admin-login]');
+    assert.equal(await page.locator('form[data-form=admin-criar]').count(), 0, 'página limpa');
+    assert.equal(await page.locator('#admin-lista').count(), 0);
+    assert.equal(await page.getByText('Você não tem permissão para esta ação.').count(), 0);
+    assert.equal((await fake.estado()).academias.length, 1);
+  } finally { await context.close(); }
+});
+
+test('admin percebe que outra aba saiu da conta', async () => {
+  const { page, context } = await h.abrir({ estado: base(), url: '/admin/' });
+  try {
+    await entrar(page, 'dono@exemplo.com');
+    await page.getByText('Força Total').waitFor();
+    const outra = await outraAba(page, context, '/admin/');
+    await outra.getByRole('button', { name: 'Sair' }).click();
+    await outra.waitForSelector('form[data-form=admin-login]');
+    await page.locator('.toast', { hasText: 'Sua sessão terminou. Entre de novo.' }).waitFor();
+    await page.waitForSelector('form[data-form=admin-login]');
+  } finally { await context.close(); }
+});
+
+test('login do gestor no /painel/ do mesmo navegador não afeta a sessão do admin', async () => {
+  const { page, context, fake, erros } = await h.abrir({ estado: base(), url: '/admin/' });
+  try {
+    await entrar(page, 'dono@exemplo.com');
+    await page.getByText('Força Total').waitFor();
+    const painel = await outraAba(page, context, '/painel/');
+    await painel.fill('input[name=email]', 'gestor@exemplo.com');
+    await painel.fill('input[name=password]', 'senha-forte-1');
+    await painel.locator('form[data-form=painel-login] button:not([type=button])').click();
+    await painel.waitForSelector('.rail .rail-academia');
+    const e = await fake.estado();
+    assert.equal(e.sessaoAdmin, ADM);
+    assert.equal(e.sessaoPainel, G);
+    await page.fill('input[name=nome]', 'Academia Oeste');
+    await page.fill('input[name=emailGestor]', 'gestor@exemplo.com');
+    await page.getByRole('button', { name: 'Criar academia' }).click();
+    await page.getByText('Academia criada.').waitFor();
+    assert.equal(await page.locator('form[data-form=admin-login]').count(), 0);
+    assert.deepEqual(erros, []);
+  } finally { await context.close(); }
+});

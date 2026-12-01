@@ -13,13 +13,22 @@
   /* Erro que o banco levanta com raise exception (P0001): o app trata como recusa definitiva. */
   const recusa = msg => Object.assign(new Error(msg), { permanente: true });
   /* Chave de sessão desta página (no real: storageKey 'freakyfit.painel.sb' ou 'freakyfit.sb'). */
-  const SESSAO = /^\/(painel|admin)(\/|$)/.test(location.pathname) ? 'sessaoPainel' : 'sessao';
+  const SESSAO = /^\/painel(\/|$)/.test(location.pathname) ? 'sessaoPainel' : /^\/admin(\/|$)/.test(location.pathname) ? 'sessaoAdmin' : 'sessao';
+  const SESSAO_PERDIDA = 'Sua sessão terminou. Entre de novo.';
+  /* Vigia de sessão (espelha o js/cloud.js real): userId com quem a página carregou + callback. */
+  let vigia = null;
+  function perder() { const v = vigia; if (!v) return; vigia = null; v.cb(); }
+  window.addEventListener('storage', ev => {
+    if (!vigia || (ev.key !== null && ev.key !== CHAVE)) return;
+    if (ler()[SESSAO] !== vigia.userId) perder();
+  });
 
   /* ---------- Estado ---------- */
   const vazio = () => ({
     users: [],          // { id, email, senha, nome, confirmado }
     sessao: null,       // userId logado no app do aluno
-    sessaoPainel: null, // userId logado no painel/admin
+    sessaoPainel: null, // userId logado no painel
+    sessaoAdmin: null,  // userId logado no admin (chave de sessão própria)
     sessaoQuebrada: false, // teste: session() lança erro (armazenamento ilegível)
     academias: [],      // { id, nome, criadaEm }
     membros: [],        // { academiaId, userId, papeis: [] }
@@ -60,7 +69,11 @@
   /* ---------- Regras de acesso ---------- */
   function logado(e) {
     const u = e.users.find(x => x.id === e[SESSAO]);
-    if (!u) throw new Error('Faça login para continuar.');
+    if (!u) {
+      /* Com a página vigiando, sessão sumida = 401 do servidor. */
+      if (vigia) { const err = Object.assign(new Error(SESSAO_PERDIDA), { sessaoPerdida: true }); perder(); throw err; }
+      throw new Error('Faça login para continuar.');
+    }
     return u;
   }
   const papeisEm = (e, userId, academiaId) => {
@@ -117,6 +130,7 @@
 
   FF.Cloud = {
     ready: true,
+    vigiarSessao(userId, cb) { vigia = userId && typeof cb === 'function' ? { userId, cb } : null; },
 
     /* ----- Conta ----- */
     async session() { // funciona offline: lê só o estado local
@@ -145,7 +159,7 @@
       });
     },
     /* Só limpa a sessão local: funciona sem internet (como signOut({ scope: 'local' })). */
-    async signOut() { const e = ler(); e[SESSAO] = null; e.recuperacao = false; gravar(e); },
+    async signOut() { vigia = null; const e = ler(); e[SESSAO] = null; e.recuperacao = false; gravar(e); },
     emRecuperacao() { return !!ler().recuperacao && !!ler()[SESSAO]; },
     async atualizarSenha(senha) {
       servidor(e => {

@@ -46,7 +46,7 @@
     const btn = form.querySelector('button:not([type=button])');
     if (btn) { btn.disabled = true; btn.classList.add('loading'); }
     try { return await fn(); }
-    catch (err) { formError(form, (err && err.message) || 'Algo deu errado. Tente novamente.'); return false; }
+    catch (err) { if (err && err.sessaoPerdida) return false; formError(form, (err && err.message) || 'Algo deu errado. Tente novamente.'); return false; }
     finally { if (btn && btn.isConnected) { btn.disabled = false; btn.classList.remove('loading'); } }
   }
 
@@ -133,7 +133,21 @@
   }
 
   /* Com sessão: descobre as academias e escolhe (ou pergunta). */
+  /* Sessão sumiu, venceu ou mudou de usuário (ex.: outra aba entrou/saiu): volta ao login com a página limpa. */
+  function sessaoPerdida() {
+    FP.academia = null; FP.sessao = null; FP.academias = [];
+    lembrar(null);
+    if (UI.hasModal()) UI.closeModal();
+    UI.$('#view').innerHTML = '';
+    UI.$('#rail').innerHTML = '';
+    document.title = 'FreakyFit · Painel';
+    history.replaceState(null, '', location.pathname + location.search);
+    telas.login();
+    UI.toast('Sua sessão terminou. Entre de novo.', 'bad');
+  }
+
   async function carregar(sessao) {
+    if (sessao) FF.Cloud.vigiarSessao(sessao.userId, sessaoPerdida);
     FP.sessao = sessao;
     FP.academia = null;
     FP.academias = await FF.Cloud.minhasAcademias();
@@ -147,7 +161,7 @@
   /* Erros de rede ao carregar viram mensagem na tela de acesso em vez de travar. */
   async function entrar(sessao) {
     try { await carregar(sessao); }
-    catch (err) { telas.login(); UI.toast(err.message, 'bad'); }
+    catch (err) { if (err && err.sessaoPerdida) return; telas.login(); UI.toast(err.message, 'bad'); }
   }
 
   async function iniciar() {
