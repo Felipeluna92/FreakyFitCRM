@@ -61,8 +61,9 @@
       /* Sem sessão válida o pedido iria como anon: nada é enviado nem marcado. */
       let u = null;
       try { u = await FF.Cloud.session(); } catch (_) { /* sem sessão */ }
-      if (!u) return 0;
       const S = FF.S, d = S.d;
+      /* A sessão guardada tem de ser do dono dos dados locais (outra aba pode ter trocado de conta). */
+      if (!u || u.userId !== d.ownerId) return 0;
       if (d.demo) return 0; // aparelho no modo de exemplo: nada é enviado
       d.enviados = d.enviados || [];
       d.recusados = d.recusados || [];

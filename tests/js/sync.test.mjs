@@ -11,7 +11,7 @@ const ids = a => a.map(x => x.id);
 function montar(sessions, enviarTreino, extra = {}) {
   const w = carregar(['js/sync.js']);
   const { __semSessao, ...resto } = extra;
-  w.FF.S = { d: { sessions, enviados: [], ...resto }, saves: 0, save() { this.saves++; } };
+  w.FF.S = { d: { sessions, enviados: [], ownerId: 'u', ...resto }, saves: 0, save() { this.saves++; } };
   w.FF.Cloud = { enviarTreino, session: async () => (__semSessao ? null : { userId: 'u' }) };
   return w;
 }
@@ -127,4 +127,31 @@ test('fichasParaRotinas higieniza itens vindos do servidor', () => {
   ]);
   // itens que não são lista viram ficha vazia
   assert.deepEqual(Sync.fichasParaRotinas([{ id: 'f', nome: 'A', foco: 'P', itens: { a: 1 } }])[0].items, []);
+});
+
+test('enviar: sessão de outro usuário que não o dono dos dados locais não envia nem marca nada', async () => {
+  const chamados = [];
+  const w = montar([s('a')], async x => { chamados.push(x.id); }, { ownerId: 'outro' });
+  assert.equal(await w.FF.Sync.enviar(), 0);
+  assert.deepEqual(chamados, []);
+  assert.deepEqual(w.FF.S.d.enviados, []);
+  assert.equal(w.FF.S.saves, 0);
+});
+
+test('Matricula.atualizar: sessão de outro usuário não grava matrícula, fichas nem histórico', async () => {
+  const w = carregar(['js/sync.js', 'js/matricula.js']);
+  const chamadas = [];
+  w.FF.S = { d: { ownerId: 'dono', sessions: [], enviados: [], matricula: null }, saves: 0, save() { this.saves++; } };
+  w.FF.Cloud = {
+    session: async () => ({ userId: 'outro' }),
+    minhaMatricula: async () => { chamadas.push('m'); return { ativa: true }; },
+    minhasFichas: async () => { chamadas.push('f'); return []; },
+    meusTreinos: async () => { chamadas.push('t'); return [s('x')]; },
+  };
+  let refresh = 0; w.FF.refresh = () => { refresh++; };
+  await w.FF.Matricula.atualizar();
+  assert.deepEqual(chamadas, []);
+  assert.equal(w.FF.S.saves, 0);
+  assert.equal(w.FF.S.d.matricula, null);
+  assert.equal(refresh, 0);
 });

@@ -73,7 +73,10 @@
       /* Encerra a sessão antes de apagar: se falhar, nada é perdido. */
       try { await FF.Auth.remove(); } catch (err) { UI.toast(err.message, 'bad'); return; }
     }
+    const dono = { id: S.d.ownerId, email: S.d.ownerEmail };
     await S.reset();
+    /* Continua a mesma conta logada: os dados novos têm o mesmo dono (a sincronização confere isso). */
+    if (!removeAccount && dono.id) { S.d.ownerId = dono.id; S.d.ownerEmail = dono.email; S.save(); }
     document.querySelector('.resume-pill')?.remove();
     UI.$('#session-root').innerHTML = '';
     FF.Onboarding.step = 0;

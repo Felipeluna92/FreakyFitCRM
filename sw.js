@@ -1,5 +1,5 @@
 /* FreakyFit — funcionamento offline. Aumente VERSION a cada nova publicação. */
-const VERSION = 'freakyfit-v6';
+const VERSION = 'freakyfit-v7';
 const FONTS = 'freakyfit-fonts';
 const SUPABASE_JS = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js';
 const SHELL = [

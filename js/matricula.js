@@ -40,7 +40,7 @@
   async function buscar() {
     let u = null;
     try { u = await FF.Cloud.session(); } catch (_) { /* sem sessão legível */ }
-    if (!u) return;
+    if (!u || u.userId !== FF.S.d.ownerId) return; // sessão de outra conta: não grava nos dados locais
     const [a, b] = await Promise.all([buscarMatricula(u), buscarHistorico(u)]);
     if (a && b) ultima = Date.now(); // só um refresh completo adia o próximo
     if (a || b) FF.refresh && FF.refresh();
