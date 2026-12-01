@@ -31,7 +31,46 @@ async function login(page, formulario, email) {
   await page.locator(`form[data-form=${formulario}] button:not([type=button])`).click();
 }
 
+/* Limpeza: o aluno de teste só pode ter uma matrícula ativa. O gestor de teste (gestor de toda academia
+   que este script cria) desativa as matrículas ativas e vinculadas do "Aluno Teste" nas academias de teste. */
+async function limpar() {
+  const { context, page } = await pessoa();
+  try {
+    await page.goto('/painel/');
+    const n = await page.evaluate(async ({ email, senha }) => {
+      const { supabaseUrl: url, supabaseAnonKey: anon } = window.FF_CONFIG;
+      const pedir = async (caminho, corpo, token) => {
+        const r = await fetch(url + caminho, {
+          method: 'POST',
+          headers: { apikey: anon, Authorization: `Bearer ${token || anon}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(corpo),
+        });
+        const t = await r.text();
+        if (!r.ok) throw new Error(`${caminho}: HTTP ${r.status} ${t.slice(0, 200)}`);
+        return t ? JSON.parse(t) : null;
+      };
+      const { access_token: tk } = await pedir('/auth/v1/token?grant_type=password', { email, password: senha });
+      let n = 0;
+      for (const a of await pedir('/rest/v1/rpc/minhas_academias', {}, tk)) {
+        if (!/^Academia Teste \d+$/.test(a.nome) || !(a.papeis || []).includes('gestor')) continue;
+        for (const m of await pedir('/rest/v1/rpc/listar_alunos', { p_academia: a.id }, tk)) {
+          if (m.nome !== 'Aluno Teste' || !m.ativa || !m.aluno_vinculado) continue;
+          await pedir('/rest/v1/rpc/desativar_matricula', { p_matricula: m.matricula_id }, tk);
+          n++;
+        }
+      }
+      return n;
+    }, { email: GESTOR, senha: SENHA });
+    console.log(`- limpeza: ${n} matrícula(s) ativa(s) do aluno de teste desativada(s)`);
+  } finally {
+    await context.close();
+  }
+}
+
 try {
+  etapa('limpeza');
+  await limpar();
+
   etapa('admin cria a academia');
   const adm = await pessoa();
   await adm.page.goto('/admin/');
@@ -96,13 +135,35 @@ try {
   await alu.page.goto('/#/treinar');
   await alu.page.reload();
   await alu.page.getByRole('heading', { name: 'Treino A' }).waitFor();
-  await alu.page.evaluate(async () => {
-    const rt = window.FF.S.d.routines.find(r => r.name === 'Treino A');
-    window.FF.Session.start(rt.id);
-    const s = window.FF.S.d.active.exercises[0].sets[0];
-    s.w = 40; s.r = 10; s.done = true;
-    await window.FF.Session.finish();
-  });
+  // conta nova: o onboarding cobre a tela. As fichas da academia já chegaram e têm de sobreviver a ele.
+  for (let i = 0; i < 3 && await alu.page.locator('.onboard').count(); i++) {
+    const f = alu.page.locator('.onboard form[data-form=onb]');
+    if (await f.locator('input[name=name]').count()) await f.locator('input[name=name]').fill('Aluno Teste');
+    if (await f.locator('input[name=weight]').count()) await f.locator('input[name=weight]').fill('80');
+    if (await f.locator('input[name=target]').count()) await f.locator('input[name=target]').fill('75');
+    await f.locator('button:not([type=button])').click();
+    await alu.page.waitForTimeout(300);
+  }
+  await alu.page.locator('.onboard').waitFor({ state: 'detached' });
+  const fichas = await alu.page.evaluate(() => window.FF.S.d.routines.map(r => `${r.name}:${r.items.length}`));
+  if (fichas.join() !== 'Treino A:2') throw new Error(`fichas do aluno depois do onboarding: ${fichas.join(', ')}`);
+  // pela interface: segurar "Segure para iniciar" (press-and-hold de ~560 ms) no cartão da ficha
+  const iniciar = alu.page.locator('.routine-card', { has: alu.page.getByRole('heading', { name: 'Treino A' }) }).locator('[data-hold]');
+  await iniciar.hover();
+  await alu.page.mouse.down();
+  await alu.page.waitForTimeout(900);
+  await alu.page.mouse.up();
+  await alu.page.locator('.session').waitFor();
+  // uma série feita (40 kg × 10); as outras ficam sem marcar
+  const serie = alu.page.locator('.set-row[data-ex="0"][data-set="0"]');
+  await serie.locator('[data-field=w]').fill('40');
+  await serie.locator('[data-field=r]').fill('10');
+  await serie.locator('.set-check').click();
+  await alu.page.locator('.set-row.done').first().waitFor();
+  await alu.page.locator('[data-act=s-finish]').click();
+  // séries não marcadas: Session.finish espera o "Concluir treino?" — sem responder, nada é salvo
+  await alu.page.locator('.modal [data-confirm]', { hasText: 'Concluir' }).click();
+  await alu.page.locator('.summary').waitFor();
   await alu.page.waitForFunction(() => window.FF.S.d.sessions.length > 0 && window.FF.S.d.enviados.length === window.FF.S.d.sessions.length);
   await alu.context.close();
 
