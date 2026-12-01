@@ -26,7 +26,7 @@
   }
   async function buscarHistorico(u) {
     try {
-      const remotos = await FF.Cloud.meusTreinos();
+      const remotos = (await FF.Cloud.meusTreinos()).filter(s => !FF.Sync.ehDemo(s));
       if (!await mesmoUsuario(u)) return false;
       const d = FF.S.d;
       d.sessions = FF.Sync.mesclarTreinos(d.sessions, remotos);

@@ -194,3 +194,28 @@ test('início para matrícula inativa explica em vez de só "Ver fichas"', async
     await page.getByText('Você não está matriculado em nenhuma academia').first().waitFor();
   } finally { await context.close(); }
 });
+
+test('modo de exemplo: sem entrada no onboarding, nada é enviado e "Começar do zero" não traz demo do servidor', async () => {
+  const d = 86400000, t = Date.now() - 2 * d;
+  // aparelho que entrou no modo de exemplo numa versão antiga (e chegou a enviar demo-9-9)
+  const estado = base({ treinos: [
+    { id: 'demo-9-9', alunoId: A, academiaId: ACADEMIA, matriculaId: 'm1', sessao: treino('demo-9-9', t - d) },
+    { id: 'r1', alunoId: A, academiaId: ACADEMIA, matriculaId: 'm1', sessao: treino('r1', t - 2 * d) },
+  ] });
+  const arm = local({ demo: true, sessions: [treino('demo-0-1', t), treino('demo-0-2', t + 3600000)], enviados: [] });
+  const { page, context, fake, erros } = await h.abrir({ estado, armazenamento: { 'freakyfit.v1': arm }, url: '/' });
+  try {
+    await page.getByRole('button', { name: 'Começar com os meus dados' }).first().waitFor();
+    await page.evaluate(async () => { await window.FF.Matricula.atualizar(); await window.FF.Sync.enviar(); });
+    assert.deepEqual((await fake.estado()).treinos.map(x => x.id).sort(), ['demo-9-9', 'r1'], 'nenhum demo enviado');
+    assert.equal(await page.evaluate(() => window.FF.S.d.sessions.some(s => s.id === 'demo-9-9')), false, 'demo do servidor não volta');
+    await page.getByRole('button', { name: 'Começar com os meus dados' }).first().click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Começar do zero' }).click();
+    await page.waitForSelector('.onboard');
+    assert.equal(await page.getByRole('button', { name: /dados de exemplo/ }).count(), 0, 'onboarding sem modo de exemplo');
+    await page.evaluate(() => window.FF.Matricula.atualizar());
+    assert.deepEqual(await page.evaluate(() => window.FF.S.d.sessions.map(s => s.id)), ['r1']);
+    assert.equal(await page.evaluate(() => window.FF.S.d.demo), false);
+    assert.deepEqual(erros, []);
+  } finally { await context.close(); }
+});

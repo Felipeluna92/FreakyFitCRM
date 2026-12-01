@@ -3,10 +3,14 @@
   'use strict';
   const FF = (window.FF = window.FF || {});
 
+  /* Treinos fictícios do antigo modo de exemplo: nunca vão ao servidor nem voltam dele. */
+  const ehDemo = s => /^demo-/.test(String(s && s.id));
+
   const Sync = (FF.Sync = {
+    ehDemo,
     pendentes(sessions, enviados, recusados = []) {
       const fora = new Set([...(enviados || []), ...(recusados || [])]);
-      return (sessions || []).filter(s => !fora.has(s.id));
+      return (sessions || []).filter(s => !fora.has(s.id) && !ehDemo(s));
     },
     mesclarTreinos(locais, remotos) {
       const mapa = new Map();
@@ -35,6 +39,7 @@
       try { u = await FF.Cloud.session(); } catch (_) { /* sem sessão */ }
       if (!u) return 0;
       const S = FF.S, d = S.d;
+      if (d.demo) return 0; // aparelho no modo de exemplo: nada é enviado
       d.enviados = d.enviados || [];
       d.recusados = d.recusados || [];
       let n = 0;

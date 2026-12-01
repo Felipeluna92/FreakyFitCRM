@@ -452,13 +452,11 @@
       const steps = [
         `<span class="eyebrow">Bem-vindo ao FreakyFit</span><h1 class="onboard-title">Vamos montar seu painel</h1><p class="muted" style="margin-bottom:18px">Três passos rápidos e seu primeiro treino está pronto.</p>
          <form data-form="onb" class="stack"><label class="field"><span>Como quer ser chamado?</span><input class="input" name="name" maxlength="40" autocomplete="given-name" value="${esc(d.name)}" placeholder="Seu nome"></label>
-         <button class="btn btn-primary btn-lg btn-block">Continuar ${I('right')}</button></form>
-         <button class="btn btn-ghost btn-block mt" data-act="demo-load">Explorar com dados de exemplo</button>`,
+         <button class="btn btn-primary btn-lg btn-block">Continuar ${I('right')}</button></form>`,
         `<span class="eyebrow">Passo 2 de 3</span><h1 class="onboard-title">Seu ponto de partida</h1><p class="muted" style="margin-bottom:18px">É daqui que sua evolução vai ser medida.</p>
          <form data-form="onb" class="stack"><div class="form-grid keep"><label class="field"><span>Peso atual (kg)</span><input class="input" name="weight" inputmode="decimal" value="${esc(d.weight)}" placeholder="80,0"></label>
          <label class="field"><span>Altura (cm)</span><input class="input" name="height" inputmode="numeric" value="${esc(d.height)}" placeholder="175"></label></div>
-         <div class="row"><button type="button" class="btn" data-act="onb-back">Voltar</button><button class="btn btn-primary btn-lg" style="flex:1">Continuar ${I('right')}</button></div></form>
-         <button class="btn btn-ghost btn-block mt" data-act="demo-load">Explorar com dados de exemplo</button>`,
+         <div class="row"><button type="button" class="btn" data-act="onb-back">Voltar</button><button class="btn btn-primary btn-lg" style="flex:1">Continuar ${I('right')}</button></div></form>`,
         `<span class="eyebrow">Passo 3 de 3</span><h1 class="onboard-title">Qual é a meta?</h1><p class="muted" style="margin-bottom:18px">Serve para perder ou ganhar peso. Você pode mudar quando quiser.</p>
          <form data-form="onb" class="stack"><div class="form-grid keep"><label class="field"><span>Meta de peso (kg)</span><input class="input" name="target" inputmode="decimal" value="${esc(d.target)}" placeholder="75,0"></label>
          <label class="field"><span>Até quando (opcional)</span><input class="input" type="date" name="targetDate" min="${U.dayKey()}" value="${esc(d.targetDate)}"></label></div>
@@ -636,12 +634,6 @@
       const ok = await UI.confirm({ title: 'Apagar tudo?', text: 'Sua conta, treinos, fichas, pesagens e metas serão apagados deste aparelho. Não dá para desfazer.', ok: 'Apagar tudo', danger: true });
       if (!ok) return;
       FF.restart(true);
-    },
-    'demo-load': () => {
-      const settings = S.d.settings;
-      S.replace({ ...S.d, ...FF.Data.buildDemo(), settings });
-      Onb.close();
-      FF.render(true);
     },
     'demo-exit': async () => {
       const ok = await UI.confirm({ title: 'Começar do zero?', text: 'Tudo o que está no app agora será removido, inclusive treinos feitos no modo de exemplo.', ok: 'Começar do zero', danger: true });

@@ -93,3 +93,18 @@ test('enviar: chamadas concorrentes compartilham a mesma execução', async () =
   assert.deepEqual(chamados, ['a', 'b']);
   assert.equal(await w.FF.Sync.enviar(), 0);
 });
+
+test('modo demonstração: treinos demo-* nunca são pendentes nem enviados', async () => {
+  const { Sync } = carregar(['js/sync.js']).FF;
+  assert.deepEqual(ids(Sync.pendentes([s('demo-1-2'), s('a'), s('demo-0-0')], [])), ['a']);
+  const chamados = [];
+  // aparelho que ainda está no modo de exemplo: nada sai, nem um treino de verdade feito nele
+  let w = montar([s('demo-1-2'), s('a')], async x => { chamados.push(x.id); }, { demo: true });
+  assert.equal(await w.FF.Sync.enviar(), 0);
+  assert.deepEqual(chamados, []);
+  assert.deepEqual(w.FF.S.d.enviados, []);
+  // fora do modo de exemplo, ids demo-* que sobraram continuam fora do envio
+  w = montar([s('demo-1-2'), s('a')], async x => { chamados.push(x.id); });
+  assert.equal(await w.FF.Sync.enviar(), 1);
+  assert.deepEqual(chamados, ['a']);
+});
