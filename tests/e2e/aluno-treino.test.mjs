@@ -115,7 +115,8 @@ test('"Tenho um convite" aceita código e libera o treino', async () => {
 });
 
 test('celular novo: histórico do servidor aparece no Histórico', async () => {
-  const d = 86400000, t = Date.now() - 3 * d;
+  // Histórico mostra só o mês corrente: início de hoje + 1 s cai sempre no mês atual e no passado.
+  const hoje = new Date(); hoje.setHours(0, 0, 0, 0); const t = hoje.getTime() + 1000;
   const estado = base({ treinos: [{ id: 'r1', alunoId: A, academiaId: ACADEMIA, matriculaId: 'm1', sessao: treino('r1', t) }] });
   const { page, context } = await h.abrir({ estado, armazenamento: { 'freakyfit.v1': local() }, url: '/#/historico' });
   try {
