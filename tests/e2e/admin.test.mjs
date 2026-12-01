@@ -113,7 +113,7 @@ test('login do gestor no /painel/ do mesmo navegador não afeta a sessão do adm
     await painel.fill('input[name=email]', 'gestor@exemplo.com');
     await painel.fill('input[name=password]', 'senha-forte-1');
     await painel.locator('form[data-form=painel-login] button:not([type=button])').click();
-    await painel.waitForSelector('.rail .rail-academia');
+    await painel.getByText('Sua conta não está ligada a nenhuma academia').waitFor();
     const e = await fake.estado();
     assert.equal(e.sessaoAdmin, ADM);
     assert.equal(e.sessaoPainel, G);
