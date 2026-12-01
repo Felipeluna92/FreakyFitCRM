@@ -6,7 +6,7 @@ const assert = Object.assign((...a) => strict(...a), strict, { deepEqual: loose.
 import { carregar } from './load.mjs';
 
 /* Cliente supabase falso: registra chamadas e devolve respostas roteirizadas por resp(chamada). */
-function montar(resp = () => ({ data: null, error: null })) {
+function montar(resp = () => ({ data: null, error: null }), extras = {}) {
   const calls = [];
   const from = tabela => {
     const op = { tabela, ops: [] };
@@ -34,8 +34,9 @@ function montar(resp = () => ({ data: null, error: null })) {
   const w = carregar(['js/cloud.js'], {
     FF_CONFIG: { supabaseUrl: 'https://x.supabase.co', supabaseAnonKey: 'anon' },
     supabase: { createClient: (...a) => { criado = a; return client; } },
+    ...extras,
   });
-  return { C: w.FF.Cloud, calls, eventos, criado: () => criado };
+  return { C: w.FF.Cloud, calls, eventos, criado: () => criado, w };
 }
 const ok = data => ({ data, error: null });
 const falha = (message, extra = {}) => ({ data: null, error: { message, ...extra } });
@@ -47,6 +48,64 @@ test('ready: falso com config vazia ou sem supabase', () => {
   const { C, criado } = montar();
   assert.equal(C.ready, true);
   assert.deepEqual(criado(), ['https://x.supabase.co', 'anon', { auth: { persistSession: true, storageKey: 'freakyfit.sb' } }]);
+});
+
+test('painel e admin guardam a sessão numa chave própria', () => {
+  for (const pathname of ['/painel/', '/painel/index.html', '/admin/', '/admin']) {
+    const { criado } = montar(undefined, { location: { origin: 'https://app.test', pathname, search: '', hash: '', href: `https://app.test${pathname}` } });
+    assert.equal(criado()[2].auth.storageKey, 'freakyfit.painel.sb', pathname);
+  }
+  const { criado } = montar(undefined, { location: { origin: 'https://app.test', pathname: '/', search: '', hash: '', href: 'https://app.test/' } });
+  assert.equal(criado()[2].auth.storageKey, 'freakyfit.sb');
+});
+
+/* Sessão como o auth-js 2.65 grava no armazenamento (token já vencido). */
+const guardada = (id = 'u1') => JSON.stringify({
+  access_token: 'velho', refresh_token: 'r', expires_at: 1, token_type: 'bearer',
+  user: { id, email: 'a@b.c', user_metadata: { nome: 'Ana' } },
+});
+const ANA = { userId: 'u1', email: 'a@b.c', nome: 'Ana' };
+
+test('session: sem rede ou com token vencido devolve a sessão guardada, sem esperar o servidor', async () => {
+  // getSession travado (renovação do token tentando de novo sem rede): responde em ~2 s com a guardada
+  let m = montar(o => (o.auth === 'getSession' ? new Promise(() => {}) : ok(null)));
+  m.w.localStorage.setItem('freakyfit.sb', guardada());
+  const t0 = Date.now();
+  assert.deepEqual(await m.C.session(), ANA);
+  assert.ok(Date.now() - t0 < 3000, 'não espera a renovação do token');
+
+  // renovação falhou por rede: auth-js devolve session null com AuthRetryableFetchError
+  m = montar(o => (o.auth === 'getSession' ? { data: { session: null }, error: { name: 'AuthRetryableFetchError', message: 'Failed to fetch', status: 0 } } : ok(null)));
+  m.w.localStorage.setItem('freakyfit.sb', guardada());
+  assert.deepEqual(await m.C.session(), ANA);
+
+  // getSession devolve null mas a sessão continua guardada
+  m = montar(o => (o.auth === 'getSession' ? ok({ session: null }) : ok(null)));
+  m.w.localStorage.setItem('freakyfit.sb', guardada());
+  assert.deepEqual(await m.C.session(), ANA);
+
+  // navigator.onLine === false: nem chama o getSession
+  m = montar(o => (o.auth === 'getSession' ? new Promise(() => {}) : ok(null)), { navigator: { onLine: false } });
+  m.w.localStorage.setItem('freakyfit.sb', guardada());
+  assert.deepEqual(await m.C.session(), ANA);
+  assert.equal(m.calls.filter(c => c.auth === 'getSession').length, 0);
+
+  // nada guardado (saiu, ou o auth-js descartou o refresh token inválido): null
+  m = montar(o => (o.auth === 'getSession' ? { data: { session: null }, error: { name: 'AuthApiError', message: 'Invalid Refresh Token', status: 400 } } : ok(null)));
+  assert.equal(await m.C.session(), null);
+  m = montar(o => (o.auth === 'getSession' ? ok({ session: null }) : ok(null)), { navigator: { onLine: false } });
+  assert.equal(await m.C.session(), null);
+  m = montar(o => (o.auth === 'getSession' ? ok({ session: null }) : ok(null)));
+  m.w.localStorage.setItem('freakyfit.sb', '{lixo');
+  assert.equal(await m.C.session(), null);
+
+  // o painel lê a própria chave, nunca a do app do aluno
+  m = montar(o => (o.auth === 'getSession' ? ok({ session: null }) : ok(null)),
+    { location: { origin: 'https://app.test', pathname: '/painel/', search: '', hash: '', href: 'https://app.test/painel/' } });
+  m.w.localStorage.setItem('freakyfit.sb', guardada('aluno'));
+  assert.equal(await m.C.session(), null);
+  m.w.localStorage.setItem('freakyfit.painel.sb', guardada());
+  assert.deepEqual(await m.C.session(), ANA);
 });
 
 test('conta: session, signUp, signIn, signOut, resetPassword', async () => {
@@ -116,10 +175,16 @@ test('aluno: enviarTreino faz upsert idempotente sem aluno_id/academia_id', asyn
   assert.equal(m.calls[1].ops[0][1].terminado_em, null);
 });
 
-test('aluno: meusTreinos devolve dados', async () => {
-  const m = montar(() => ok([{ dados: { id: 'a' } }, { dados: { id: 'b' } }]));
+const logada = (dados, id = 'u1') => o => (o.auth === 'getSession' ? ok({ session: { user: { id, email: 'a@b.c' } } }) : ok(dados(o)));
+
+test('aluno: meusTreinos devolve só os treinos da própria conta', async () => {
+  const m = montar(logada(() => [{ dados: { id: 'a' } }, { dados: { id: 'b' } }]));
   assert.deepEqual(await m.C.meusTreinos(), [{ id: 'a' }, { id: 'b' }]);
-  assert.deepEqual(m.calls[0], { tabela: 'treinos', ops: [['select', 'dados'], ['order', 'iniciado_em'], ['range', 0, 999]] });
+  // a equipe que também treina enxerga (pela RLS) os treinos dos alunos: o filtro por aluno_id é obrigatório
+  assert.deepEqual(m.calls.find(c => c.tabela), { tabela: 'treinos', ops: [['select', 'dados'], ['eq', 'aluno_id', 'u1'], ['order', 'iniciado_em'], ['range', 0, 999]] });
+  const sem = montar(o => (o.auth === 'getSession' ? ok({ session: null }) : ok([{ dados: { id: 'x' } }])));
+  await rejeita(sem.C.meusTreinos(), 'Faça login para continuar.');
+  assert.equal(sem.calls.filter(c => c.tabela).length, 0);
 });
 
 test('equipe: rpcs com nomes e parâmetros das migrations', async () => {
@@ -233,10 +298,10 @@ test('enviarTreino: startedAt inválido é recusa permanente sem chamar o servid
 test('histórico pagina com range até página curta', async () => {
   const pag = n => Array.from({ length: n }, (_, i) => ({ dados: { id: 'x' + i } }));
   const pedidos = [];
-  const m = montar(o => {
+  const m = montar(logada(o => {
     const r = o.ops.find(x => x[0] === 'range'); pedidos.push([r[1], r[2]]);
-    return ok(r[1] === 0 ? pag(1000) : pag(3));
-  });
+    return r[1] === 0 ? pag(1000) : pag(3);
+  }));
   assert.equal((await m.C.meusTreinos()).length, 1003);
   assert.deepEqual(pedidos, [[0, 999], [1000, 1999]]);
 

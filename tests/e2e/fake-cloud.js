@@ -1,7 +1,8 @@
 /* FreakyFit — FF.Cloud falso para os testes de ponta a ponta. Substitui js/cloud.js no navegador.
    Implementa o contrato inteiro (conta, aluno, equipe, plataforma) em memória, com o estado guardado em
    localStorage['fake-cloud'] (lido no início de cada chamada, gravado a cada mudança). As regras de
-   visibilidade e as mensagens de erro em português seguem o banco real, de forma simplificada. */
+   visibilidade e as mensagens de erro em português seguem o banco real, de forma simplificada.
+   Como o js/cloud.js real, painel e admin têm sessão própria (sessaoPainel) e o app do aluno usa sessao. */
 (function () {
   'use strict';
   const FF = (window.FF = window.FF || {});
@@ -11,11 +12,15 @@
   const SEM_PERMISSAO = 'Você não tem permissão para esta ação.';
   /* Erro que o banco levanta com raise exception (P0001): o app trata como recusa definitiva. */
   const recusa = msg => Object.assign(new Error(msg), { permanente: true });
+  /* Chave de sessão desta página (no real: storageKey 'freakyfit.painel.sb' ou 'freakyfit.sb'). */
+  const SESSAO = /^\/(painel|admin)(\/|$)/.test(location.pathname) ? 'sessaoPainel' : 'sessao';
 
   /* ---------- Estado ---------- */
   const vazio = () => ({
     users: [],          // { id, email, senha, nome, confirmado }
-    sessao: null,       // userId de quem está logado
+    sessao: null,       // userId logado no app do aluno
+    sessaoPainel: null, // userId logado no painel/admin
+    sessaoQuebrada: false, // teste: session() lança erro (armazenamento ilegível)
     academias: [],      // { id, nome, criadaEm }
     membros: [],        // { academiaId, userId, papeis: [] }
     matriculas: [],     // { id, academiaId, nome, telefone, professorId, alunoId, ativa, conviteCodigo, criadaEm, inicio, fim }
@@ -54,7 +59,7 @@
 
   /* ---------- Regras de acesso ---------- */
   function logado(e) {
-    const u = e.users.find(x => x.id === e.sessao);
+    const u = e.users.find(x => x.id === e[SESSAO]);
     if (!u) throw new Error('Faça login para continuar.');
     return u;
   }
@@ -110,7 +115,8 @@
     /* ----- Conta ----- */
     async session() { // funciona offline: lê só o estado local
       const e = ler();
-      const u = e.users.find(x => x.id === e.sessao);
+      if (e.sessaoQuebrada) throw new Error('Não foi possível ler a sessão.');
+      const u = e.users.find(x => x.id === e[SESSAO]);
       return u ? { userId: u.id, email: u.email, nome: u.nome } : null;
     },
     async signUp(email, senha, nome) {
@@ -120,7 +126,7 @@
         if (String(senha).length < 8) throw new Error('Senha fraca. Use ao menos 8 caracteres.');
         const u = { id: uuid(), email, senha, nome: nome || '', confirmado: !e.exigirConfirmacao };
         e.users.push(u);
-        if (u.confirmado) e.sessao = u.id;
+        if (u.confirmado) e[SESSAO] = u.id;
         return { confirmar: !u.confirmado };
       });
     },
@@ -129,12 +135,12 @@
         const u = e.users.find(x => x.email === String(email).trim().toLowerCase());
         if (!u || u.senha !== senha) throw new Error('E-mail ou senha incorretos.');
         if (!u.confirmado) throw new Error('Confirme seu e-mail antes de entrar.');
-        e.sessao = u.id;
+        e[SESSAO] = u.id;
       });
     },
     /* Só limpa a sessão local: funciona sem internet (como signOut({ scope: 'local' })). */
-    async signOut() { const e = ler(); e.sessao = null; e.recuperacao = false; gravar(e); },
-    emRecuperacao() { return !!ler().recuperacao && !!ler().sessao; },
+    async signOut() { const e = ler(); e[SESSAO] = null; e.recuperacao = false; gravar(e); },
+    emRecuperacao() { return !!ler().recuperacao && !!ler()[SESSAO]; },
     async atualizarSenha(senha) {
       servidor(e => {
         const u = logado(e);
@@ -157,7 +163,7 @@
     },
     async aceitarConvite(codigo) {
       return servidor(e => {
-        const u = e.users.find(x => x.id === e.sessao);
+        const u = e.users.find(x => x.id === e[SESSAO]);
         if (!u) throw recusa('Faça login para aceitar o convite');
         const cod = String(codigo || '').trim().toUpperCase();
         const m = e.matriculas.find(x => x.conviteCodigo === cod && !x.alunoId && x.ativa);
@@ -279,7 +285,7 @@
     },
     async listarEquipe(academiaId) {
       return servidor(e => {
-        if (!e.admins.includes(logado(e).id) && !papeisEm(e, e.sessao, academiaId).length) throw recusa('Você não pertence a esta academia');
+        if (!e.admins.includes(logado(e).id) && !papeisEm(e, e[SESSAO], academiaId).length) throw recusa('Você não pertence a esta academia');
         return e.membros.filter(m => m.academiaId === academiaId).map(m => {
           const u = e.users.find(x => x.id === m.userId);
           return { userId: u.id, nome: u.nome, email: u.email, papeis: m.papeis.slice() };
@@ -346,7 +352,7 @@
       const u = e.users.find(x => x.email === String(email).trim().toLowerCase());
       if (!u) throw new Error('Nenhuma conta encontrada para este e-mail');
       u.confirmado = true;
-      if (entrar) e.sessao = u.id;
+      if (entrar) e[SESSAO] = u.id;
       gravar(e);
     },
     /* Simula abrir o link de recuperação de senha: a pessoa fica logada em modo de recuperação. */
@@ -355,7 +361,7 @@
       const u = e.users.find(x => x.email === String(email).trim().toLowerCase());
       if (!u) throw new Error('Nenhuma conta encontrada para este e-mail');
       u.confirmado = true;
-      e.sessao = u.id;
+      e[SESSAO] = u.id;
       e.recuperacao = true;
       gravar(e);
     },

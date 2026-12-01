@@ -136,6 +136,18 @@ test('sem rede ao abrir: mantém matrícula e fichas do cache e não lança erro
   } finally { await context.close(); }
 });
 
+test('sessão ilegível ao abrir: entra offline com os dados do dono, sem cair no login', async () => {
+  const arm = local({ ownerEmail: 'ana@exemplo.com', matricula: { id: 'm1', academiaId: ACADEMIA, academiaNome: 'Força Total', ativa: true }, routines: [{ id: 'f1', name: 'Treino A', focus: 'Peito', items: ficha.itens }], sessions: [treino('loc', Date.now() - 86400000)] });
+  const { page, context, erros } = await h.abrir({ estado: base({ offline: true, sessaoQuebrada: true }), armazenamento: { 'freakyfit.v1': arm }, url: '/#/treinar' });
+  try {
+    await page.getByRole('heading', { name: 'Treino A' }).waitFor();
+    assert.equal(await page.locator('input[name=email]').count(), 0, 'não mostra o login');
+    assert.equal(await page.locator('[data-hold]').count(), 1, 'pode treinar');
+    assert.equal(await page.evaluate(() => window.FF.S.d.sessions.length), 1);
+    assert.deepEqual(erros, []);
+  } finally { await context.close(); }
+});
+
 test('treino local não enviado sobrevive ao atualizar e continua pendente até o envio', async () => {
   const d = 86400000, t = Date.now() - 3 * d;
   const estado = base({ offline: true, treinos: [{ id: 'r1', alunoId: A, academiaId: ACADEMIA, matriculaId: 'm1', sessao: treino('r1', t) }] });

@@ -10,7 +10,7 @@
     profile: { name: '', height: null, startWeight: null, targetWeight: null, targetDate: '', weeklyGoal: 4 },
     settings: { rest: 90, bar: 20, increment: 2.5, sound: true },
     customExercises: [], routines: [], sessions: [], bodyLogs: [], measures: [], liftGoals: [], active: null,
-    ownerId: null, enviados: [], recusados: [], matricula: null,
+    ownerId: null, ownerEmail: null, enviados: [], recusados: [], matricula: null,
   });
 
   function merge(raw) {

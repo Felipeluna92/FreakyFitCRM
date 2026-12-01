@@ -158,7 +158,9 @@
   async function entrar(sessao) {
     atual = sessao;
     if (S.d.ownerId && S.d.ownerId !== sessao.userId) await S.reset();
-    if (S.d.ownerId !== sessao.userId) { S.d.ownerId = sessao.userId; S.save(); }
+    if (S.d.ownerId !== sessao.userId || S.d.ownerEmail !== sessao.email) {
+      S.d.ownerId = sessao.userId; S.d.ownerEmail = sessao.email || null; S.save();
+    }
     const codigo = lerConvite();
     if (codigo) {
       try {
@@ -178,7 +180,11 @@
     if (!FF.Cloud.ready) { screens.naoConfigurado(); return; }
     guardarConviteDaUrl();
     let sessao = null;
-    try { sessao = await FF.Cloud.session(); } catch (_) { /* sem sessão legível */ }
+    try { sessao = await FF.Cloud.session(); } catch (err) {
+      console.warn('FreakyFit: não foi possível ler a sessão; abrindo com os dados deste aparelho.', err);
+      /* Os dados locais têm dono: abre com eles, sem rede, em vez de mandar para o login (que exige internet). */
+      if (S.d.ownerId) { atual = { userId: S.d.ownerId, email: S.d.ownerEmail || '', nome: '' }; liberar(); return; }
+    }
     if (!sessao) { screens.login(); return; }
     if (FF.Cloud.emRecuperacao()) { atual = sessao; screens.novaSenha(); return; }
     await entrar(sessao);

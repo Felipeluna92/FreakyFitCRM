@@ -4,8 +4,10 @@
   const FF = (window.FF = window.FF || {});
   const cfg = window.FF_CONFIG || {};
   const ready = !!(cfg.supabaseUrl && cfg.supabaseAnonKey && window.supabase && window.supabase.createClient);
+  /* Painel e admin guardam a sessão numa chave própria: entrar lá nunca troca a conta do app do aluno. */
+  const STORAGE_KEY = /^\/(painel|admin)(\/|$)/.test(location.pathname || '') ? 'freakyfit.painel.sb' : 'freakyfit.sb';
   const client = ready
-    ? window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, { auth: { persistSession: true, storageKey: 'freakyfit.sb' } })
+    ? window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, { auth: { persistSession: true, storageKey: STORAGE_KEY } })
     : null;
 
   /* Recuperação de senha: o supabase-js consome o hash do link ao iniciar, então o estado é capturado aqui. */
@@ -89,11 +91,30 @@
     return m;
   }
 
+  const deUsuario = u => ({ userId: u.id, email: u.email, nome: (u.user_metadata && u.user_metadata.nome) || '' });
+  /* Sessão persistida pelo supabase-js, lida direto do armazenamento (não usa a rede). */
+  function sessaoGuardada() {
+    try {
+      const s = JSON.parse(localStorage.getItem(STORAGE_KEY));
+      const u = s && (s.user || (s.currentSession && s.currentSession.user));
+      return u && u.id ? deUsuario(u) : null;
+    } catch (_) { return null; }
+  }
+  /* Nunca depende da rede. Com o token vencido e sem internet, o getSession do auth-js tenta renovar
+     por ~25 s e devolve null: aqui vale a sessão guardada, e a renovação acontece depois, já online.
+     O armazenamento é lido depois do getSession, que apaga a sessão quando o refresh token é inválido. */
+  const PRAZO_SESSAO = 2000;
   async function sessaoAtual() {
-    const d = await chamar(c => c.auth.getSession());
+    usar();
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return sessaoGuardada();
+    let timer;
+    const prazo = new Promise(r => { timer = setTimeout(() => r(null), PRAZO_SESSAO); });
+    let d = null;
+    try { d = await Promise.race([chamar(c => c.auth.getSession()), prazo]); }
+    catch (_) { d = null; }
+    finally { clearTimeout(timer); }
     const s = d && d.session;
-    if (!s || !s.user) return null;
-    return { userId: s.user.id, email: s.user.email, nome: (s.user.user_metadata && s.user.user_metadata.nome) || '' };
+    return s && s.user ? deUsuario(s.user) : sessaoGuardada();
   }
 
   async function minhaMatricula() {
@@ -155,8 +176,11 @@
       };
       await chamar(c => c.from('treinos').upsert(row, { onConflict: 'aluno_id,id', ignoreDuplicates: true }));
     },
+    /* Só os do próprio aluno: pela RLS a equipe também enxerga os treinos dos alunos da academia. */
     async meusTreinos() {
-      return (await todas(c => c.from('treinos').select('dados').order('iniciado_em'))).map(toSessao);
+      const u = await sessaoAtual();
+      if (!u) throw new Error('Faça login para continuar.');
+      return (await todas(c => c.from('treinos').select('dados').eq('aluno_id', u.userId).order('iniciado_em'))).map(toSessao);
     },
 
     async minhasAcademias() {

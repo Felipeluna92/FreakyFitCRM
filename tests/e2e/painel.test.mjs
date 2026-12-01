@@ -59,10 +59,31 @@ test('academia única é escolhida sozinha e lembrada', async () => {
 });
 
 test('academia guardada que não existe mais é descartada', async () => {
-  const { page, context } = await h.abrir({ estado: base({ sessao: G }), armazenamento: { 'ff.painel.academia': A2 }, url: '/painel/' });
+  const { page, context } = await h.abrir({ estado: base({ sessaoPainel: G }), armazenamento: { 'ff.painel.academia': A2 }, url: '/painel/' });
   try {
     await page.waitForSelector('.rail .rail-academia');
     assert.equal(await page.evaluate(() => localStorage.getItem('ff.painel.academia')), A1);
+  } finally { await context.close(); }
+});
+
+test('entrar no painel com outra conta não mexe na sessão nem nos treinos do app do aluno', async () => {
+  const AL = '88888888-8888-4888-8888-888888888888';
+  const estado = base({ users: [...base().users, usuario(AL, 'aluno@exemplo.com', 'Ana Aluna')], sessao: AL });
+  const t = Date.now() - 86400000;
+  const local = { onboarded: true, ownerId: AL, ownerEmail: 'aluno@exemplo.com', enviados: [],
+    sessions: [{ id: 'nao-enviado', routineId: null, name: 'Treino livre', focus: '', startedAt: t, endedAt: t + 1000, notes: '', exercises: [] }] };
+  const { page, context, fake } = await h.abrir({ estado, armazenamento: { 'freakyfit.v1': local }, url: '/painel/' });
+  try {
+    await entrar(page);
+    await page.waitForSelector('.rail .rail-academia');
+    const e = await fake.estado();
+    assert.equal(e.sessaoPainel, G);
+    assert.equal(e.sessao, AL, 'a conta do app do aluno continua a mesma');
+    await fake.ajustar({ offline: true }); // sem rede o treino do aluno continua pendente
+    await page.goto('/');
+    await page.waitForSelector('#app:not([hidden])');
+    assert.equal(await page.evaluate(() => window.FF.S.d.ownerId), AL);
+    assert.deepEqual(await page.evaluate(() => window.FF.S.d.sessions.map(s => s.id)), ['nao-enviado']);
   } finally { await context.close(); }
 });
 
