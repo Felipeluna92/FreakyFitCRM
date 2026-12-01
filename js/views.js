@@ -631,12 +631,14 @@
       input.click();
     },
     'data-reset': async () => {
-      const ok = await UI.confirm({ title: 'Apagar tudo?', text: 'Sua conta, treinos, fichas, pesagens e metas serão apagados deste aparelho. Não dá para desfazer.', ok: 'Apagar tudo', danger: true });
+      const aviso = FF.Auth.avisoPerda('Se apagar agora');
+      const ok = await UI.confirm({ title: 'Apagar tudo?', text: `${aviso ? `${aviso} ` : ''}Sua conta, treinos, fichas, pesagens e metas serão apagados deste aparelho. Não dá para desfazer.`, ok: 'Apagar tudo', danger: true });
       if (!ok) return;
       FF.restart(true);
     },
     'demo-exit': async () => {
-      const ok = await UI.confirm({ title: 'Começar do zero?', text: 'Tudo o que está no app agora será removido, inclusive treinos feitos no modo de exemplo.', ok: 'Começar do zero', danger: true });
+      const aviso = FF.Auth.avisoPerda('Se começar do zero');
+      const ok = await UI.confirm({ title: 'Começar do zero?', text: `${aviso ? `${aviso} ` : ''}Tudo o que está no app agora será removido, inclusive treinos feitos no modo de exemplo.`, ok: 'Começar do zero', danger: true });
       if (ok) FF.restart();
     },
     'onb-back': () => { Onb.step = Math.max(0, Onb.step - 1); Onb.render(); },

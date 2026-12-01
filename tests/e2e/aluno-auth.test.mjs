@@ -93,13 +93,58 @@ test('convite inválido mostra o erro e é descartado', async () => {
 });
 
 test('outro usuário no mesmo aparelho não vê dados do anterior', async () => {
-  const local = { onboarded: true, ownerId: A, sessions: [treino('s1', 1e12), treino('s2', 1e12 + 1e7), treino('s3', 1e12 + 2e7)] };
+  // tudo já enviado: troca sem perguntar
+  const local = { onboarded: true, ownerId: A, sessions: [treino('s1', 1e12), treino('s2', 1e12 + 1e7), treino('s3', 1e12 + 2e7)], enviados: ['s1', 's2', 's3'] };
   const estado = { users: [usuario(B, 'bia@exemplo.com')], sessao: B };
   const { page, context } = await h.abrir({ estado, armazenamento: { 'freakyfit.v1': local } });
   try {
     await page.waitForFunction(id => window.FF.S.d.ownerId === id, B);
     assert.equal(await page.evaluate(() => window.FF.S.d.sessions.length), 0);
     assert.equal(await page.evaluate(() => window.FF.S.d.ownerId), B);
+  } finally { await context.close(); }
+});
+
+const emAndamento = t => ({ id: 'ativo', routineId: null, name: 'Treino livre', focus: '', startedAt: t, rest: null, exercises: [] });
+
+test('troca de usuário com treino não enviado: aviso, e "Entrar com a conta anterior" não apaga nada', async () => {
+  const local = { onboarded: true, ownerId: A, ownerEmail: 'ana@exemplo.com', sessions: [treino('s1', 1e12), treino('s2', 1e12 + 1e7)], enviados: ['s1'] };
+  const estado = { users: [usuario(A, 'ana@exemplo.com'), usuario(B, 'bia@exemplo.com')], sessao: B };
+  const { page, context, fake, erros } = await h.abrir({ estado, armazenamento: { 'freakyfit.v1': local } });
+  try {
+    await page.getByText('Há treinos de ana@exemplo.com que ainda não foram enviados.').waitFor();
+    assert.equal(await page.evaluate(() => window.FF.S.d.ownerId), A, 'nada foi apagado');
+    assert.equal(await page.evaluate(() => window.FF.S.d.sessions.length), 2);
+    await page.getByRole('button', { name: 'Entrar com a conta anterior' }).click();
+    await page.waitForSelector('form[data-form=auth-login]');
+    assert.equal(await page.inputValue('input[name=email]'), 'ana@exemplo.com');
+    assert.equal((await fake.estado()).sessao, null, 'a conta nova saiu');
+    await page.fill('input[name=password]', 'senha-forte-1');
+    await page.locator('form[data-form=auth-login] button:not([type=button])').click();
+    await page.waitForSelector('.gate', { state: 'detached' });
+    assert.equal(await page.evaluate(() => window.FF.S.d.ownerId), A);
+    await page.waitForFunction(() => window.FF.S.d.enviados.includes('s2'));
+    assert.equal(await page.evaluate(() => window.FF.S.d.sessions.length), 2);
+    assert.deepEqual(erros, []);
+  } finally { await context.close(); }
+});
+
+test('troca de usuário com treino em andamento: "Descartar e continuar" confirma e então apaga', async () => {
+  const local = { onboarded: true, ownerId: A, sessions: [], enviados: [], active: emAndamento(Date.now() - 60000) };
+  const estado = { users: [usuario(A, 'ana@exemplo.com'), usuario(B, 'bia@exemplo.com')], sessao: B };
+  const { page, context, erros } = await h.abrir({ estado, armazenamento: { 'freakyfit.v1': local } });
+  try {
+    // sem e-mail anterior guardado (dados de versão antiga)
+    await page.getByText('Há treinos de outra conta que ainda não foram enviados.').waitFor();
+    assert.match(await page.locator('.gate').innerText(), /treino em andamento/);
+    await page.getByRole('button', { name: 'Descartar e continuar' }).click();
+    await page.getByRole('button', { name: 'Voltar' }).click(); // desiste: nada muda
+    await page.getByRole('button', { name: 'Descartar e continuar' }).click();
+    assert.ok(await page.evaluate(() => !!window.FF.S.d.active));
+    await page.getByRole('button', { name: 'Descartar treinos' }).click();
+    await page.waitForSelector('.gate', { state: 'detached' });
+    assert.equal(await page.evaluate(() => window.FF.S.d.ownerId), B);
+    assert.equal(await page.evaluate(() => window.FF.S.d.active), null);
+    assert.deepEqual(erros, []);
   } finally { await context.close(); }
 });
 
@@ -130,6 +175,38 @@ test('sair com treino não enviado pede confirmação', async () => {
     await page.waitForSelector('input[name=email]');
     assert.equal((await fake.estado()).sessao, null);
     assert.equal(await page.evaluate(() => window.FF.S.d.sessions.length), 0);
+  } finally { await context.close(); }
+});
+
+test('sair avisa sobre treino em andamento e treino recusado', async () => {
+  const local = { onboarded: true, ownerId: A, sessions: [treino('s1', 1e12), treino('s2', 1e12 + 1e7)], enviados: ['s1'], recusados: ['s2'], active: emAndamento(Date.now() - 60000) };
+  const estado = { users: [usuario(A, 'ana@exemplo.com')], sessao: A, offline: true };
+  const { page, context, fake } = await h.abrir({ estado, armazenamento: { 'freakyfit.v1': local }, url: '/#/ajustes' });
+  try {
+    await page.locator('article', { hasText: 'Conta' }).filter({ hasText: 'ana@exemplo.com' }).getByRole('button', { name: 'Sair' }).click();
+    const dialogo = page.getByRole('dialog');
+    await dialogo.waitFor();
+    const texto = await dialogo.innerText();
+    assert.match(texto, /1 treino recusado pelo servidor está só neste aparelho/);
+    assert.match(texto, /há um treino em andamento/);
+    assert.doesNotMatch(texto, /ainda não foi enviado/);
+    await dialogo.getByRole('button', { name: 'Cancelar' }).click();
+    assert.equal((await fake.estado()).sessao, A);
+    assert.ok(await page.evaluate(() => !!window.FF.S.d.active));
+  } finally { await context.close(); }
+});
+
+test('apagar todos os dados avisa sobre treinos não enviados', async () => {
+  const local = { onboarded: true, ownerId: A, sessions: [treino('s1', 1e12), treino('s2', 1e12 + 1e7)], enviados: [] };
+  const estado = { users: [usuario(A, 'ana@exemplo.com')], sessao: A, offline: true };
+  const { page, context } = await h.abrir({ estado, armazenamento: { 'freakyfit.v1': local }, url: '/#/ajustes' });
+  try {
+    await page.getByRole('button', { name: 'Apagar todos os dados' }).click();
+    const dialogo = page.getByRole('dialog');
+    await dialogo.waitFor();
+    assert.match(await dialogo.innerText(), /2 treinos ainda não foram enviados/);
+    await dialogo.getByRole('button', { name: 'Cancelar' }).click();
+    assert.equal(await page.evaluate(() => window.FF.S.d.sessions.length), 2);
   } finally { await context.close(); }
 });
 
